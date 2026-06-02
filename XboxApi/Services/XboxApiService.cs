@@ -52,6 +52,7 @@ public class XboxApiService : IXboxApiService
                 request.Headers.Add("Authorization", authHeader);
                 request.Headers.Add("x-xbl-contract-version", "3");
                 request.Headers.Add("Accept", "application/json");
+                request.Headers.Add("Accept-Language", "en-US");
 
                 return await _httpClient.SendAsync(request);
             });
@@ -74,6 +75,7 @@ public class XboxApiService : IXboxApiService
                 request.Headers.Add("Authorization", authHeader);
                 request.Headers.Add("x-xbl-contract-version", "3");
                 request.Headers.Add("Accept", "application/json");
+                request.Headers.Add("Accept-Language", "en-US");
 
                 return await _httpClient.SendAsync(request);
             });
@@ -96,6 +98,7 @@ public class XboxApiService : IXboxApiService
                 request.Headers.Add("Authorization", authHeader);
                 request.Headers.Add("x-xbl-contract-version", "5");
                 request.Headers.Add("Accept", "application/json");
+                request.Headers.Add("Accept-Language", "en-US");
 
                 return await _httpClient.SendAsync(request);
             });
@@ -108,17 +111,47 @@ public class XboxApiService : IXboxApiService
     /// <returns>Xbox games data including recent titles and achievements</returns>
     public async Task<XboxGames> GetGamesAsync(string username)
     {
-        return await MakeAuthenticatedApiCallAsync<XboxGames>(
+        string xuid = "";
+        
+        // Stap 1: Haal stiekem het XUID op via de werkende Profile-endpoint
+        await MakeAuthenticatedApiCallAsync<object>(username, async (authHeader) => {
+            var req = new HttpRequestMessage(HttpMethod.Get, "https://profile.xboxlive.com/users/me/profile/settings");
+            req.Headers.Add("Authorization", authHeader);
+            req.Headers.Add("x-xbl-contract-version", "3");
+            var res = await _httpClient.SendAsync(req);
+            var str = await res.Content.ReadAsStringAsync();
+            var match = System.Text.RegularExpressions.Regex.Match(str, "\"id\"\\s*:\\s*\"(\\d+)\"");
+            if (match.Success) xuid = match.Groups[1].Value;
+            return res;
+        });
+
+        if (string.IsNullOrEmpty(xuid)) throw new Exception("Kon XUID niet ophalen uit profiel!");
+
+        // Stap 2: Gebruik het gestolen XUID om de échte gameslijst op te vragen!
+        return await MakeAuthenticatedApiCallAsync<XboxGames>(username, async (authHeader) => {
+            var request = new HttpRequestMessage(HttpMethod.Get, $"https://titlehub.xboxlive.com/users/xuid({xuid})/titles/titlehistory/decoration/achievement,detail?maxItems=30");
+            request.Headers.Add("Authorization", authHeader);
+            request.Headers.Add("x-xbl-contract-version", "2");
+            request.Headers.Add("Accept", "application/json");
+            request.Headers.Add("Accept-Language", "en-US");
+            var response = await _httpClient.SendAsync(request);
+            if (!response.IsSuccessStatusCode) { var err = await response.Content.ReadAsStringAsync(); throw new Exception($"TitleHub Fout: {response.StatusCode} - {err}"); }
+            return response;
+        });
+    }
+
+    public async Task<AchievementTitlesResponse> GetAchievementTitlesAsync(string username, string xuid)
+    {
+        return await MakeAuthenticatedApiCallAsync<AchievementTitlesResponse>(
             username,
             async (authHeader) =>
             {
                 var request = new HttpRequestMessage(HttpMethod.Get,
-                    "https://titlehub.xboxlive.com/users/me/titles/titlehistory/decoration/detail");
-                
+                    $"https://achievements.xboxlive.com/users/xuid({xuid})/history/titles?maxItems=10");
                 request.Headers.Add("Authorization", authHeader);
                 request.Headers.Add("x-xbl-contract-version", "2");
                 request.Headers.Add("Accept", "application/json");
-
+                request.Headers.Add("Accept-Language", "en-US");
                 return await _httpClient.SendAsync(request);
             });
     }
@@ -204,8 +237,10 @@ public class XboxApiService : IXboxApiService
             try
             {
                 var gamertag = await _authService.GetStoredGamertagAsync(username) ?? username;
+                var tokens = await _authService.GetTokensAsync(username);
+                var xuid = tokens?.Xuid ?? string.Empty;
                 var presence = await GetPresenceAsync(username);
-                var activeGame = FindActiveGame(username, gamertag, presence);
+                var activeGame = FindActiveGame(username, gamertag, presence, xuid);
                 if (activeGame != null)
                 {
                     try
@@ -245,6 +280,30 @@ public class XboxApiService : IXboxApiService
                 DeviceType = firstUser.DeviceType,
                 RichPresence = firstUser.RichPresence
             };
+
+            // GEKOPPELDE LOGICA: Achievements live matchen en ophalen
+            try
+            {
+                var xuid = firstUser.Xuid;
+                if (!string.IsNullOrEmpty(xuid))
+                {
+                    var achiev = await GetAchievementTitlesAsync(firstUser.Username, xuid);
+                    var match = achiev?.Titles?.FirstOrDefault(t =>
+                        !string.IsNullOrEmpty(t.Name) &&
+                        string.Equals(t.Name, response.ActiveGame.Name, StringComparison.OrdinalIgnoreCase));
+                    if (match != null)
+                    {
+                        response.ActiveGame.CurrentAchievements = match.CurrentAchievements;
+                        response.ActiveGame.CurrentGamerscore = match.CurrentGamerscore;
+                        response.ActiveGame.TotalGamerscore = match.TotalGamerscore;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to get achievements");
+            }
+
 
             response.Users = activeUsers.Select(u => new UserInGame
             {
@@ -298,9 +357,11 @@ public class XboxApiService : IXboxApiService
             try
             {
                 var gamertag = await _authService.GetStoredGamertagAsync(username) ?? username;
+                var tokens = await _authService.GetTokensAsync(username);
+                var xuid = tokens?.Xuid ?? string.Empty;
                 var presence = await GetPresenceAsync(username);
 
-                var activeGame = FindActiveGame(username, gamertag, presence);
+                var activeGame = FindActiveGame(username, gamertag, presence, xuid);
                 return activeGame?.GameId == gameId ? new UserInGame
                 {
                     Username = username,
@@ -350,7 +411,7 @@ public class XboxApiService : IXboxApiService
             response = await apiCall(tokens.AuthorizationHeader);
         }
 
-        response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode) { var err = await response.Content.ReadAsStringAsync(); throw new Exception($"Microsoft Fout: {response.StatusCode} - {err}"); }
         var json = await response.Content.ReadAsStringAsync();
         
         return JsonSerializer.Deserialize<T>(json, new JsonSerializerOptions
@@ -386,7 +447,7 @@ public class XboxApiService : IXboxApiService
     /// <param name="gamertag">The user's gamertag</param>
     /// <param name="presence">Xbox presence data</param>
     /// <returns>Active game information if found, null otherwise</returns>
-    private ActiveGameInfo? FindActiveGame(string username, string gamertag, XboxPresence presence)
+    private ActiveGameInfo? FindActiveGame(string username, string gamertag, XboxPresence presence, string xuid = "")
     {
         var xboxDeviceTypes = new[] { "Scarlett", "XboxOne", "XboxSeriesX", "Xbox360", "XboxSeriesS" };
         
@@ -405,7 +466,8 @@ public class XboxApiService : IXboxApiService
                         GameId = title.Id,
                         GameName = title.Name,
                         DeviceType = device.Type,
-                        RichPresence = title.Activity?.RichPresence
+                        RichPresence = title.Activity?.RichPresence,
+                        Xuid = xuid,
                     };
                 }
             }
@@ -430,5 +492,6 @@ public class XboxApiService : IXboxApiService
         public string? DeviceType { get; init; }
         public string? RichPresence { get; init; }
         public string? ProfilePicUrl { get; set; }
+        public string Xuid { get; init; } = string.Empty;
     }
 }

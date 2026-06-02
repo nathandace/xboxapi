@@ -94,6 +94,7 @@ public class XboxAuthService : IXboxAuthService
             XblToken = xblToken,
             XstsToken = xstsToken.Token,
             UserHash = xstsToken.UserHash,
+                Xuid = xstsToken.Xuid,
             Gamertag = userInfo.Gamertag,
             Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             Username = username
@@ -146,6 +147,7 @@ public class XboxAuthService : IXboxAuthService
                 XblToken = xblToken,
                 XstsToken = xstsToken.Token,
                 UserHash = xstsToken.UserHash,
+                Xuid = xstsToken.Xuid,
                 Gamertag = currentTokens.Gamertag,
                 Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 Username = username
@@ -397,7 +399,8 @@ public class XboxAuthService : IXboxAuthService
         return new XstsTokenResponse
         {
             Token = xstsResponse.Token,
-            UserHash = xstsResponse.DisplayClaims.Xui[0].Uhs
+            UserHash = xstsResponse.DisplayClaims.Xui[0].Uhs,
+                Xuid = xstsResponse.DisplayClaims.Xui[0].Xid,
         };
     }
 
@@ -466,12 +469,15 @@ public class XboxAuthService : IXboxAuthService
     {
         [JsonPropertyName("uhs")]
         public string Uhs { get; set; } = string.Empty;
+        [JsonPropertyName("xid")]
+        public string Xid { get; set; } = string.Empty;
     }
 
     private class XstsTokenResponse
     {
         public string Token { get; init; } = string.Empty;
         public string UserHash { get; init; } = string.Empty;
+        public string Xuid { get; init; } = string.Empty;
     }
 
     private class UserInfo

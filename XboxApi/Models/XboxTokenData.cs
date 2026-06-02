@@ -24,6 +24,7 @@ public class XboxTokenData
 
     [JsonPropertyName("user_hash")]
     public string UserHash { get; set; } = string.Empty;
+    public string Xuid { get; set; } = string.Empty;
 
     [JsonPropertyName("gamertag")]
     public string? Gamertag { get; set; }
