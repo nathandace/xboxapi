@@ -27,44 +27,55 @@ public class XboxController : ControllerBase
     {
         var response = await _xboxApiService.GetCombinedStatusAsync();
 
-        if (response != null)
+        // Als er GEEN game actief is (Id is "none" of Name is "No Game"), reset de stats naar 0 en skip de zoektocht
+        if (response?.ActiveGame == null || 
+            response.ActiveGame.Id == "none" || 
+            response.ActiveGame.Name == "No Game")
         {
-            try
+            if (response?.ActiveGame != null)
             {
-                var users = await _authService.GetAuthenticatedUsersAsync();
-                var firstUser = users.FirstOrDefault();
-                if (firstUser != null)
+                response.ActiveGame.CurrentAchievements = 0;
+                response.ActiveGame.CurrentGamerscore = 0;
+                response.ActiveGame.TotalGamerscore = 0;
+            }
+            return Ok(response);
+        }
+
+        try
+        {
+            var users = await _authService.GetAuthenticatedUsersAsync();
+            var firstUser = users.FirstOrDefault();
+            if (firstUser != null)
+            {
+                var gamesHist = await _xboxApiService.GetGamesAsync(firstUser);
+                if (gamesHist?.Titles != null)
                 {
-                    var gamesHist = await _xboxApiService.GetGamesAsync(firstUser);
-                    if (gamesHist?.Titles != null)
+                    // Alleen zoeken als er echt een game draait
+                    var currentHist = gamesHist.Titles.FirstOrDefault(t => 
+                        !string.IsNullOrEmpty(t.Name) && 
+                        (t.Name.Contains(response.ActiveGame.Name, StringComparison.OrdinalIgnoreCase) || 
+                         response.ActiveGame.Name.Contains(t.Name, StringComparison.OrdinalIgnoreCase) ||
+                         (response.ActiveGame.Name.Contains("Forza", StringComparison.OrdinalIgnoreCase) && t.Name.Contains("Horizon 6", StringComparison.OrdinalIgnoreCase))));
+
+                    if (currentHist != null)
                     {
-                        // De slimme wildcard match!
-                        var currentHist = gamesHist.Titles.FirstOrDefault(t => 
-                            !string.IsNullOrEmpty(t.Name) && response.ActiveGame != null &&
-                            (t.Name.Contains(response.ActiveGame.Name, StringComparison.OrdinalIgnoreCase) || 
-                             response.ActiveGame.Name.Contains(t.Name, StringComparison.OrdinalIgnoreCase) ||
-                             t.Name.Contains("Horizon 6", StringComparison.OrdinalIgnoreCase)));
+                        response.ActiveGame.CurrentAchievements = currentHist.CurrentAchievements;
+                        response.ActiveGame.CurrentGamerscore = currentHist.CurrentGamerscore;
+                        response.ActiveGame.TotalGamerscore = currentHist.TotalGamerscore;
+                    }
 
-                        if (currentHist != null && response.ActiveGame != null)
-                        {
-                            response.ActiveGame.CurrentAchievements = currentHist.CurrentAchievements;
-                            response.ActiveGame.CurrentGamerscore = currentHist.CurrentGamerscore;
-                            response.ActiveGame.TotalGamerscore = currentHist.TotalGamerscore;
-                        }
-
-                        // Vul de gamerscore in het hoofdprofiel
-                        var firstProfile = response.Users?.FirstOrDefault();
-                        if (firstProfile != null && currentHist != null)
-                        {
-                            firstProfile.GamerScore = currentHist.CurrentGamerscore.ToString();
-                        }
+                    // Vul de gamerscore in het hoofdprofiel
+                    var firstProfile = response.Users?.FirstOrDefault();
+                    if (firstProfile != null && currentHist != null)
+                    {
+                        firstProfile.GamerScore = currentHist.CurrentGamerscore.ToString();
                     }
                 }
             }
-            catch (Exception ex)
-            {
-                _logger.LogError($"Fout bij het koppelen van de data: {ex.Message}");
-            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError($"Fout bij het koppelen van de data: {ex.Message}");
         }
 
         return Ok(response);
