@@ -221,8 +221,8 @@ button.danger {
 }
 
 .playing .art {
-    width: 64px;
-    height: 64px;
+    width: 96px;
+    height: 96px;
     font-size: 1.4rem;
     background: var(--playing-soft);
     color: var(--playing);
@@ -337,22 +337,6 @@ summary {
     font-size: 0.9rem;
 }
 
-form {
-    display: grid;
-    gap: 6px;
-    margin-top: 6px;
-}
-
-.field {
-    display: flex;
-    gap: 8px;
-}
-
-.field input {
-    flex: 1;
-    min-width: 0;
-}
-
 footer {
     text-align: center;
     font-size: 0.9rem;
@@ -366,5 +350,10 @@ footer {
 
     .rows > li {
         gap: 12px;
+    }
+
+    .playing .art {
+        width: 72px;
+        height: 72px;
     }
 }

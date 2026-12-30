@@ -22,6 +22,7 @@ public class HistoryService : IHistoryService
     private readonly ILogger<HistoryService> _logger;
     private List<PlaySession> _sessions = new();
     private DateTimeOffset _lastSave;
+    private bool _changed;
 
     /// <summary>
     /// Initializes a new instance of the HistoryService class and loads any saved history
@@ -46,7 +47,12 @@ public class HistoryService : IHistoryService
                 var latest = _sessions.LastOrDefault(session => session.Gamertag == member.Gamertag);
                 if (latest != null && latest.Game == member.Game && latest.DeviceType == member.DeviceType && at - latest.End <= MaxGap)
                 {
-                    latest.End = at > latest.End ? at : latest.End;
+                    if (at > latest.End)
+                    {
+                        latest.End = at;
+                        _changed = true;
+                    }
+
                     continue;
                 }
 
@@ -59,11 +65,12 @@ public class HistoryService : IHistoryService
                     End = at
                 });
                 started = true;
+                _changed = true;
             }
 
             if (started || at - _lastSave >= SaveInterval)
             {
-                _sessions.RemoveAll(session => session.End < at - Retention);
+                _changed |= _sessions.RemoveAll(session => session.End < at - Retention) > 0;
                 _lastSave = at;
                 Save();
             }
@@ -88,12 +95,18 @@ public class HistoryService : IHistoryService
     {
         lock (_lock)
         {
+            if (!_changed)
+            {
+                return;
+            }
+
             try
             {
                 // Write beside the file and swap it in, so losing power cannot leave half a history
                 var temporary = _filePath + ".tmp";
                 File.WriteAllText(temporary, JsonSerializer.Serialize(_sessions));
                 File.Move(temporary, _filePath, overwrite: true);
+                _changed = false;
             }
             catch (Exception ex)
             {

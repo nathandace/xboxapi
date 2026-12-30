@@ -16,7 +16,7 @@ REST sensor configuration to add to your Home Assistant `configuration.yaml` fil
 Lovelace dashboard card examples for displaying Xbox gaming data with various layouts:
 - Family card showing what each person is playing
 - Simple status cards
-- Advanced cards with cover art backgrounds
+- Now playing cards with cover art
 - Health monitoring cards
 - Complete gaming dashboards
 
@@ -128,7 +128,7 @@ automation:
 - Check the API health endpoint: `http://your-api-ip:5000/health`
 
 ### Cover art not displaying
-- Ensure Giant Bomb API key is configured in the Xbox API settings
+- Some games and apps have no artwork on Xbox
 - Check the Xbox API web interface at `http://your-api-ip:5000`
 - Verify there's an active game being played
 

@@ -17,7 +17,7 @@
 
   <ItemGroup>
     <!-- Personal data. Publishing it would overwrite the deployed copy with this machine's. -->
-    <Content Remove="history.json*" />
+    <Content Remove="history.json*;tokens.json;publish/**" />
   </ItemGroup>
 
 </Project>

@@ -184,15 +184,22 @@ function renderFamily() {
 
         const status = member.game ? 'Playing' : online ? 'Online' : 'Offline';
         return el('li', { class: `person ${status.toLowerCase()}` },
-            member.coverArtUrl
-                ? el('img', { class: 'art', src: member.coverArtUrl, alt: '' })
-                : el('span', { class: 'art', 'aria-hidden': 'true' }, member.gamertag.charAt(0).toUpperCase()),
+            renderArt(member),
             el('div', { class: 'who' },
                 el('strong', {}, member.gamertag),
                 el('span', { class: 'what' }, title),
                 detail ? el('span', { class: 'quiet' }, detail) : null),
             el('span', { class: 'badge' }, status));
     }));
+}
+
+function renderArt(member) {
+    const initial = el('span', { class: 'art', 'aria-hidden': 'true' }, member.gamertag.charAt(0).toUpperCase());
+    if (!member.coverArtUrl) return initial;
+
+    const image = el('img', { class: 'art', src: member.coverArtUrl, alt: '' });
+    image.addEventListener('error', () => image.replaceWith(initial));
+    return image;
 }
 
 function dayKey(date) {
@@ -368,46 +375,15 @@ async function removeAccount(account) {
     await refresh();
 }
 
-// ---- Cover art
-
-async function loadCoverArt() {
-    try {
-        const answer = await api('/api/config');
-        byId('giantBombApiKey').value = answer.data?.giantBombApiKey || '';
-        byId('coverArtStatus').textContent = answer.data?.enableCoverArt ? 'Cover art is on.' : 'Cover art is off.';
-    } catch (error) {
-        byId('coverArtStatus').textContent = "Couldn't load this setting.";
-    }
-}
-
-async function saveCoverArt(event) {
-    event.preventDefault();
-    const status = byId('coverArtStatus');
-    status.textContent = 'Saving…';
-    try {
-        const answer = await api('/api/config', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ giantBombApiKey: byId('giantBombApiKey').value.trim() || null })
-        });
-        if (!answer.success) throw new Error(answer.error);
-        status.textContent = answer.data.enableCoverArt ? 'Saved. Cover art is on.' : 'Saved. Cover art is off.';
-    } catch (error) {
-        status.textContent = `Couldn't save: ${error.message}`;
-    }
-}
-
 // ---- Start
 
 for (const button of document.querySelectorAll('[data-sign-in]')) button.addEventListener('click', startSignIn);
 byId('cancelSignIn').addEventListener('click', endSignIn);
 byId('checkNow').addEventListener('click', refresh);
 byId('historyDays').addEventListener('change', async () => { await loadHistory(); render(); });
-byId('coverArtForm').addEventListener('submit', saveCoverArt);
 
 // Nothing to update while nobody is looking, but catch up at once when they come back
 setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
 refresh();
-loadCoverArt();

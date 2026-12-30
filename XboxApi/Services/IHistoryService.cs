@@ -22,7 +22,7 @@ public interface IHistoryService
     List<PlaySession> GetSessions(DateTimeOffset since);
 
     /// <summary>
-    /// Writes the history to disk
+    /// Writes the history to disk if it has changed
     /// </summary>
     void Save();
 }

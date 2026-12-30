@@ -58,6 +58,33 @@ public sealed class FamilyStatusTests : IDisposable
     }
 
     [Fact]
+    public async Task Cover_art_comes_from_xbox_for_each_persons_own_game()
+    {
+        var (_, status) = await GetAsync("/xbox/status");
+        var (_, family) = await GetAsync("/xbox/family");
+
+        // Store images are asked for at a small size, and never over plain http
+        const string hunting = "https://store-images.s-microsoft.com/image/hunting?w=256&h=256";
+        Assert.Equal(hunting, status.GetProperty("activeGame").GetProperty("coverArtUrl").GetString());
+        Assert.Equal(hunting, Members(family)["KidPlaying"].GetProperty("coverArtUrl").GetString());
+
+        // The other image host refuses a size, so its URL is left alone
+        Assert.Equal("https://images-eds-ssl.xboxlive.com/image?url=phone", Members(family)["ParentTag"].GetProperty("coverArtUrl").GetString());
+    }
+
+    [Fact]
+    public async Task Missing_cover_art_does_not_hide_what_is_being_played()
+    {
+        _xbox.ArtFails = true;
+
+        var (code, status) = await GetAsync("/xbox/status");
+
+        Assert.Equal(HttpStatusCode.OK, code);
+        Assert.Equal("Hunting Game", status.GetProperty("activeGame").GetProperty("name").GetString());
+        Assert.Equal(JsonValueKind.Null, status.GetProperty("activeGame").GetProperty("coverArtUrl").ValueKind);
+    }
+
+    [Fact]
     public async Task History_returns_recent_sessions_newest_first()
     {
         var now = DateTimeOffset.UtcNow;
@@ -233,6 +260,7 @@ public sealed class FamilyStatusTests : IDisposable
             """;
 
         public bool FamilyFails { get; set; }
+        public bool ArtFails { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -263,6 +291,14 @@ public sealed class FamilyStatusTests : IDisposable
                               {"xuid":"2","gamerTag":"KidPlaying","role":"Child","email":"private-2@example.com","firstName":"private-2"},
                               {"xuid":null,"gamerTag":null,"role":"Child","email":"private-4@example.com","firstName":"private-4"}]}
                             """);
+
+                case "https://titlehub.xboxlive.com/titles/batch/decoration/image":
+                    var titleId = JsonDocument.Parse(body).RootElement.GetProperty("titleIds").EnumerateArray().Single().GetString();
+                    return ArtFails
+                        ? new HttpResponseMessage(HttpStatusCode.Forbidden)
+                        : Json(titleId == "200"
+                            ? """{"titles":[{"titleId":"200","name":"Hunting Game","displayImage":"http://store-images.s-microsoft.com/image/hunting"}]}"""
+                            : """{"titles":[{"titleId":"100","name":"Phone Game","displayImage":"https://images-eds-ssl.xboxlive.com/image?url=phone"}]}""");
 
                 case "https://login.live.com/oauth20_token.srf":
                     return Json("""{"access_token":"access-2","refresh_token":"refresh-2","expires_in":86400}""");

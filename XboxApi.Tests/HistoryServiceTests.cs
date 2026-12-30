@@ -95,6 +95,18 @@ public sealed class HistoryServiceTests : IDisposable
     }
 
     [Fact]
+    public void Nothing_is_written_when_nothing_has_changed()
+    {
+        See("Fortnite", 0);
+        File.Delete("history.json");
+
+        _history.Save();
+        See(null, 30);
+
+        Assert.False(File.Exists("history.json"));
+    }
+
+    [Fact]
     public void An_unreadable_file_is_kept_not_overwritten()
     {
         File.WriteAllText("history.json", "[{ broken");

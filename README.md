@@ -61,6 +61,8 @@ The Xbox API requires users to authenticate with their Microsoft accounts to acc
    ./deploy.sh
    ```
 
+   This updates only the app. Sign-ins (`tokens.json`) and play history (`history.json`) on the Pi are left alone, so on a new Pi, sign in on its page after deploying.
+
 3. **Access API**: http://YOUR_PI_IP:5000
 
 ## 🔧 API Endpoints
@@ -90,8 +92,6 @@ The Xbox API requires users to authenticate with their Microsoft accounts to acc
 ### System
 - `GET /health` - Health check
 - `GET /metrics` - Performance metrics
-- `GET /api/config` - Get cover art configuration
-- `PUT /api/config` - Update cover art configuration
 
 ## 🏥 Health Monitoring
 
@@ -183,7 +183,7 @@ The Xbox API includes a built-in web interface for easy management:
 - **Family**: What everyone in your Xbox family group is doing now, updated every minute
 - **Play History**: Who played what, for how long, and when they stopped each night
 - **Accounts**: Add or remove Microsoft accounts, with a warning if one needs to sign in again
-- **Cover Art**: Optional Giant Bomb API key for game artwork
+- **Cover Art**: Game artwork from Xbox, with nothing to set up
 
 ### Play History
 - The app checks once a minute and records only while it is running, so times are accurate to about a minute
@@ -191,11 +191,6 @@ The Xbox API includes a built-in web interface for easy management:
 - A game left open on a console that is still on counts as playing
 - History is kept for 90 days in `history.json`, next to `tokens.json`. Delete that file while the app is stopped to erase it
 - The API has no login, so anyone on your network can read it. Do not expose the app to the internet
-
-### Cover Art Configuration
-1. Get a free API key from [Giant Bomb API](https://www.giantbomb.com/api/)
-2. Enter it under "Settings", then "Cover art"
-3. Save to show game covers on the page and in Home Assistant
 
 ## 📝 Logging
 
@@ -242,10 +237,8 @@ Logs are written to:
    # Check user authentication status
    ```
 
-6. **Cover art not working**:
-   - Verify Giant Bomb API key is valid and saved
-   - Check that "Enable Cover Art" is turned on
-   - Some games may not have cover art available
+6. **Cover art missing**:
+   - Some games and apps have no artwork on Xbox. The page shows an initial instead
 
 ## 📈 Performance
 

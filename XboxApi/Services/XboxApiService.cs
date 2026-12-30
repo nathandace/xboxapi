@@ -8,7 +8,6 @@ public class XboxApiService : IXboxApiService
 {
     private readonly HttpClient _httpClient;
     private readonly IXboxAuthService _authService;
-    private readonly IConfigService _configService;
     private readonly IMemoryCache _cache;
     private readonly ILogger<XboxApiService> _logger;
     private const int CacheExpirationSeconds = 30;
@@ -20,19 +19,16 @@ public class XboxApiService : IXboxApiService
     /// </summary>
     /// <param name="httpClient">HTTP client for making API requests</param>
     /// <param name="authService">Xbox authentication service</param>
-    /// <param name="configService">Configuration service</param>
     /// <param name="cache">Memory cache for response caching</param>
     /// <param name="logger">Logger instance</param>
     public XboxApiService(
         HttpClient httpClient, 
         IXboxAuthService authService, 
-        IConfigService configService,
         IMemoryCache cache,
         ILogger<XboxApiService> logger)
     {
         _httpClient = httpClient;
         _authService = authService;
-        _configService = configService;
         _cache = cache;
         _logger = logger;
     }
@@ -185,7 +181,7 @@ public class XboxApiService : IXboxApiService
                 Role = player.Role,
                 State = player.Presence.State,
                 Game = active?.Title.Name,
-                CoverArtUrl = active == null ? null : await GetCoverArtAsync(active.Value.Title.Name),
+                CoverArtUrl = active == null ? null : await GetCoverArtAsync(household, active.Value.Title.Id),
                 DeviceType = active?.Device.Type ?? player.Presence.Devices.FirstOrDefault()?.Type ?? player.Presence.LastSeen?.DeviceType,
                 RichPresence = active?.Title.Activity?.RichPresence,
                 // Xbox sends UTC without saying so
@@ -207,23 +203,65 @@ public class XboxApiService : IXboxApiService
     }
 
     /// <summary>
-    /// Looks up a game's cover art, remembering the answer because the page and Home Assistant ask every minute
+    /// Looks up a game's cover art on Xbox, remembering the answer because the page and Home Assistant ask every minute
     /// </summary>
-    /// <param name="gameName">Name of the game</param>
-    /// <returns>Cover art URL, or null if there is none or cover art is off</returns>
-    private async Task<string?> GetCoverArtAsync(string gameName)
+    /// <param name="household">The household, whose sign-in is used to ask</param>
+    /// <param name="titleId">Xbox title id of the game</param>
+    /// <returns>URL of a square image, or null if there is none</returns>
+    private async Task<string?> GetCoverArtAsync(Household household, string titleId)
     {
-        if (!(await _configService.GetConfigAsync()).EnableCoverArt)
+        var cacheKey = $"cover_art_{titleId}";
+        if (_cache.TryGetValue(cacheKey, out string? cached) || household.ReadBy == null)
+        {
+            return cached;
+        }
+
+        string? url = null;
+        try
+        {
+            var games = await MakeAuthenticatedApiCallAsync<XboxGames>(
+                household.ReadBy,
+                async (authHeader) =>
+                {
+                    var request = new HttpRequestMessage(HttpMethod.Post, "https://titlehub.xboxlive.com/titles/batch/decoration/image")
+                    {
+                        Content = JsonContent.Create(new { pfns = (string[]?)null, titleIds = new[] { titleId } })
+                    };
+
+                    request.Headers.Add("Authorization", authHeader);
+                    request.Headers.Add("x-xbl-contract-version", "2");
+                    request.Headers.Add("Accept", "application/json");
+                    request.Headers.Add("Accept-Language", "en-US");
+
+                    return await _httpClient.SendAsync(request);
+                });
+
+            url = ToCoverArtUrl(games.Titles.FirstOrDefault()?.DisplayImage);
+        }
+        catch (Exception ex)
+        {
+            // Pictures are optional, so never let them hide what is being played
+            _logger.LogWarning(ex, "Failed to get cover art for title {TitleId}", titleId);
+        }
+
+        _cache.Set(cacheKey, url, url == null ? TimeSpan.FromHours(1) : TimeSpan.FromDays(1));
+        return url;
+    }
+
+    /// <summary>
+    /// Makes an Xbox image URL secure and, where the host can resize, small
+    /// </summary>
+    /// <param name="displayImage">The image URL from Xbox, up to 2160 pixels wide</param>
+    /// <returns>The URL to show, or null if there is no usable image</returns>
+    private static string? ToCoverArtUrl(string? displayImage)
+    {
+        if (!Uri.TryCreate(displayImage, UriKind.Absolute, out var uri))
         {
             return null;
         }
 
-        return await _cache.GetOrCreateAsync($"cover_art_{gameName}", async entry =>
-        {
-            var url = await _configService.GetGameCoverArtAsync(gameName);
-            entry.AbsoluteExpirationRelativeToNow = url == null ? TimeSpan.FromHours(1) : TimeSpan.FromDays(1);
-            return url;
-        });
+        var url = displayImage.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "https://" + displayImage[7..] : displayImage;
+        return uri.Host == "store-images.s-microsoft.com" && uri.Query.Length == 0 ? url + "?w=256&h=256" : url;
     }
 
     /// <summary>
@@ -276,6 +314,7 @@ public class XboxApiService : IXboxApiService
             {
                 Id = firstUser.GameId,
                 Name = firstUser.GameName,
+                CoverArtUrl = await GetCoverArtAsync(household, firstUser.GameId),
                 DeviceType = firstUser.DeviceType,
                 RichPresence = firstUser.RichPresence
             };
@@ -286,20 +325,6 @@ public class XboxApiService : IXboxApiService
                 Gamertag = u.Gamertag,
                 Game = u.GameName
             }).ToList();
-
-            // Get cover art if enabled
-            try
-            {
-                var coverArtUrl = await GetCoverArtAsync(response.ActiveGame.Name);
-                if (!string.IsNullOrEmpty(coverArtUrl))
-                {
-                    response.ActiveGame.CoverArtUrl = coverArtUrl;
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to get cover art for game: {GameName}", response.ActiveGame.Name);
-            }
         }
         else
         {
@@ -369,7 +394,7 @@ public class XboxApiService : IXboxApiService
             : families.Any(players => players == null) ? "Could not read the family group"
             : null;
 
-        var household = new Household(everyone, error, DateTime.UtcNow);
+        var household = new Household(everyone, error, DateTime.UtcNow, signedIn.FirstOrDefault()?.Username);
         _cache.Set(cacheKey, household, TimeSpan.FromSeconds(CacheExpirationSeconds));
         return household;
     }
@@ -586,7 +611,7 @@ public class XboxApiService : IXboxApiService
 
     private record Player(string Username, string Gamertag, string? Role, XboxPresence Presence);
 
-    private record Household(List<Player> Players, string? Error, DateTime ReadAt);
+    private record Household(List<Player> Players, string? Error, DateTime ReadAt, string? ReadBy);
 
     private class SafeResult
     {
