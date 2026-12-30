@@ -7,7 +7,15 @@
     <meta name="color-scheme" content="light dark">
     <link rel="icon" href="icon.svg" type="image/svg+xml">
     <title>Xbox Family</title>
-    <link rel="stylesheet" href="styles.css?v=4">
+    <script>
+        // Here rather than in app.js, so the page never flashes the wrong colours while loading
+        const deviceTheme = matchMedia('(prefers-color-scheme: dark)');
+        function applyTheme() {
+            document.documentElement.dataset.theme = localStorage.getItem('theme') || (deviceTheme.matches ? 'dark' : 'light');
+        }
+        applyTheme();
+    </script>
+    <link rel="stylesheet" href="styles.css?v=5">
 </head>
 
 <body>
@@ -16,6 +24,10 @@
             <div aria-live="polite">
                 <h1 id="summary">Checking Xbox…</h1>
             </div>
+            <button type="button" id="theme">
+                <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.900 4.900l1.400 1.400M17.700 17.700l1.400 1.400M4.900 19.100l1.400-1.400M17.700 6.300l1.400-1.400"/></svg>
+                <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.500 14.500A8.500 8.500 0 0 1 9.500 3.500a8.500 8.500 0 1 0 11 11Z"/></svg>
+            </button>
             <div class="updated">
                 <span id="updated"></span>
                 <button type="button" id="checkNow" class="link">Check now</button>
@@ -50,7 +62,8 @@
         <section id="history" class="panel" hidden>
             <div class="section-head">
                 <h2>Play history</h2>
-                <label>Show
+                <label>
+                    <span>Show</span>
                     <select id="historyDays">
                         <option value="7">last 7 days</option>
                         <option value="30">last 30 days</option>
@@ -72,13 +85,14 @@
         </details>
 
         <footer>
+            <a href="/swagger">API reference</a>
             <a href="https://github.com/nathandace/xboxapi" target="_blank" rel="noopener">Xbox API on GitHub</a>
         </footer>
     </main>
 
     <div id="tip" aria-hidden="true" hidden></div>
 
-    <script src="app.js?v=4"></script>
+    <script src="app.js?v=5"></script>
 </body>
 
 </html>

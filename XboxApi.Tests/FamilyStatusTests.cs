@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -21,6 +22,7 @@ public sealed class FamilyStatusTests : IDisposable
     private readonly FakeXbox _xbox = new();
     private readonly Dictionary<string, XboxTokenData> _signedIn = new();
     private WebApplicationFactory<AuthController>? _app;
+    private string _environment = "Development";
 
     public FamilyStatusTests()
     {
@@ -147,6 +149,18 @@ public sealed class FamilyStatusTests : IDisposable
         Assert.Equal("Hunting Game", playing.GetProperty("game").GetString());
         Assert.Equal(JsonValueKind.Null, playing.GetProperty("profilePicUrl").ValueKind);
         Assert.Equal(JsonValueKind.Null, playing.GetProperty("currentGamerscore").ValueKind);
+    }
+
+    [Fact]
+    public async Task The_api_reference_works_in_production_and_describes_the_endpoints()
+    {
+        _environment = "Production";
+
+        var (status, reference) = await GetAsync("/swagger/v1/swagger.json");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var family = reference.GetProperty("paths").GetProperty("/xbox/family").GetProperty("get");
+        Assert.Contains("family group", family.GetProperty("summary").GetString());
     }
 
     [Fact]
@@ -298,7 +312,7 @@ public sealed class FamilyStatusTests : IDisposable
         {
             await File.WriteAllTextAsync("tokens.json", JsonSerializer.Serialize(_signedIn));
             _app = new WebApplicationFactory<AuthController>().WithWebHostBuilder(builder =>
-                builder.ConfigureServices(services =>
+                builder.UseEnvironment(_environment).ConfigureServices(services =>
                 {
                     services.AddHttpClient("XboxAuthClient").ConfigurePrimaryHttpMessageHandler(() => _xbox);
                     services.AddHttpClient(nameof(IXboxApiService)).ConfigurePrimaryHttpMessageHandler(() => _xbox);

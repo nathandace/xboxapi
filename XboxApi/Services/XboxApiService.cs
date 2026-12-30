@@ -736,7 +736,7 @@ public class XboxApiService : IXboxApiService
         return null;
     }
 
-    /// <param name="ReadBy">The authenticated username whose sign-in can see this person</param>
+    // ReadBy is the authenticated username whose sign-in can see this person
     private record Player(string Username, string Gamertag, string? Role, XboxPresence Presence, string ReadBy, string? ProfilePicUrl = null);
 
     private record Household(List<Player> Players, string? Error, DateTime ReadAt, string? ReadBy);

@@ -1,5 +1,5 @@
 :root {
-    color-scheme: light dark;
+    color-scheme: light;
     --page: #f2f4ef;
     --panel: #ffffff;
     --line: #dce2d8;
@@ -14,21 +14,21 @@
     --bad-soft: #fbe9eb;
 }
 
-@media (prefers-color-scheme: dark) {
-    :root {
-        --page: #111512;
-        --panel: #1b211c;
-        --line: #323b33;
-        --track: #29312a;
-        --night: #3a443b;
-        --text: #eef3ee;
-        --quiet: #aab6ac;
-        --accent: #78cf78;
-        --on-accent: #0e1a0f;
-        --good-soft: #1d3a20;
-        --bad: #ffb3ba;
-        --bad-soft: #4a1f2a;
-    }
+/* Set in the head of the page, from the button or the device */
+[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #111512;
+    --panel: #1b211c;
+    --line: #323b33;
+    --track: #29312a;
+    --night: #3a443b;
+    --text: #eef3ee;
+    --quiet: #aab6ac;
+    --accent: #78cf78;
+    --on-accent: #0e1a0f;
+    --good-soft: #1d3a20;
+    --bad: #ffb3ba;
+    --bad-soft: #4a1f2a;
 }
 
 * {
@@ -39,6 +39,11 @@
 
 [hidden] {
     display: none !important;
+}
+
+/* Keeps the page from shifting sideways when it grows long enough to scroll */
+html {
+    scrollbar-gutter: stable;
 }
 
 body {
@@ -57,7 +62,39 @@ main {
 }
 
 header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 16px;
     margin-bottom: 4px;
+}
+
+.updated {
+    grid-column: 1 / -1;
+}
+
+#theme {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    padding: 0;
+    border-color: var(--line);
+    border-radius: 50%;
+}
+
+#theme svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+/* The button shows what it switches to */
+:root:not([data-theme="dark"]) .sun,
+[data-theme="dark"] .moon {
+    display: none;
 }
 
 h1 {
@@ -154,8 +191,52 @@ button {
     cursor: pointer;
 }
 
-button:hover {
+button:hover,
+select:hover {
     border-color: var(--accent);
+}
+
+button:not(.link):hover {
+    background: var(--track);
+}
+
+/* The browser's own arrow sits against the edge */
+select {
+    appearance: none;
+    padding-right: 40px;
+    cursor: pointer;
+    background-image: linear-gradient(45deg, transparent 50%, var(--quiet) 50%), linear-gradient(-45deg, transparent 50%, var(--quiet) 50%);
+    background-size: 6px 6px;
+    background-position: right 22px center, right 16px center;
+    background-repeat: no-repeat;
+}
+
+/* Every row that opens has the same arrow */
+summary {
+    cursor: pointer;
+    font-weight: 600;
+    list-style: none;
+}
+
+summary::-webkit-details-marker {
+    display: none;
+}
+
+.played .name::after,
+#settings summary::after {
+    content: '';
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin: 0 4px;
+    border: solid var(--quiet);
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+}
+
+.played[open] .name::after,
+#settings[open] summary::after {
+    transform: translateY(-2px) rotate(45deg);
 }
 
 :focus-visible {
@@ -358,7 +439,13 @@ button.danger {
     width: 28px;
     height: 28px;
     border-radius: 50%;
+    display: grid;
+    place-items: center;
     object-fit: cover;
+    background: var(--track);
+    color: var(--quiet);
+    font-size: 0.8125rem;
+    font-weight: 700;
 }
 
 .art {
@@ -398,7 +485,7 @@ button.danger {
 }
 
 .online .art {
-    outline: 3px solid var(--accent);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
@@ -422,17 +509,24 @@ button.danger {
     gap: 8px 16px;
 }
 
+.section-head label {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
 .chips {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-top: 14px;
+    margin-top: 16px;
 }
 
 .chips button {
     display: flex;
     align-items: center;
     gap: 8px;
+    padding-block: 7px;
     border-radius: 999px;
     border-color: var(--line);
     font-weight: 400;
@@ -446,7 +540,6 @@ button.danger {
     background: var(--accent);
     border-color: var(--accent);
     color: var(--on-accent);
-    font-weight: 600;
 }
 
 #historyDaysList > .quiet {
@@ -462,17 +555,16 @@ button.danger {
 .played summary {
     display: grid;
     grid-template-columns: 170px minmax(0, 1fr) 150px;
-    gap: 4px 20px;
+    gap: 6px 20px;
 }
 
 .day-head {
-    align-items: end;
-    padding-bottom: 6px;
+    padding-bottom: 8px;
 }
 
 .hours {
     position: relative;
-    height: 1.4em;
+    line-height: 1.5rem;
     color: var(--quiet);
     font-size: 0.8125rem;
 }
@@ -487,29 +579,17 @@ button.danger {
     border-top: 1px solid var(--line);
 }
 
+/* Wider than its text, so the hover and focus shapes have room around it */
 .played summary {
     align-items: center;
-    padding: 12px 0;
+    margin: 2px -12px;
+    padding: 10px 12px;
+    border-radius: 10px;
     font-weight: 400;
-    list-style: none;
 }
 
-.played summary::-webkit-details-marker {
-    display: none;
-}
-
-.played .name::after {
-    content: '';
-    flex: none;
-    width: 7px;
-    height: 7px;
-    border: solid var(--quiet);
-    border-width: 0 2px 2px 0;
-    transform: rotate(-45deg);
-}
-
-.played[open] .name::after {
-    transform: rotate(45deg);
+.played summary:hover {
+    background: var(--page);
 }
 
 .track {
@@ -552,6 +632,8 @@ button.danger {
 }
 
 .total {
+    grid-area: 1 / 3 / span 2;
+    align-self: start;
     text-align: right;
     line-height: 1.3;
 }
@@ -561,16 +643,24 @@ button.danger {
     display: block;
 }
 
+.total b {
+    line-height: 1.5rem;
+}
+
 .games {
-    grid-column: 2 / -1;
+    grid-column: 2;
     overflow-wrap: anywhere;
+}
+
+.played ul {
+    padding: 2px 0 12px;
 }
 
 .played li {
     display: grid;
     grid-template-columns: 170px minmax(0, 1fr);
     gap: 0 20px;
-    padding-bottom: 8px;
+    padding-block: 4px;
     font-size: 0.9rem;
     overflow-wrap: anywhere;
 }
@@ -599,13 +689,30 @@ button.danger {
 }
 
 /* Settings */
-summary {
-    cursor: pointer;
-    font-weight: 600;
+#settings {
+    padding-block: 0;
+}
+
+/* The whole bar opens it, not just the word */
+#settings summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-inline: calc(-1 * clamp(16px, 3vw, 28px));
+    padding: 18px clamp(16px, 3vw, 28px);
+    border-radius: 16px;
 }
 
 #settings h3 {
-    margin-top: 20px;
+    margin: 4px 0;
+}
+
+#accountList {
+    margin-block: 8px 12px;
+}
+
+#settings > button {
+    margin-bottom: 24px;
 }
 
 #accountList:empty {
@@ -619,7 +726,10 @@ summary {
 }
 
 footer {
-    text-align: center;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px 28px;
     font-size: 0.9rem;
 }
 
@@ -660,6 +770,10 @@ footer {
     .track,
     .games {
         grid-column: 1 / -1;
+    }
+
+    .total {
+        grid-area: auto;
     }
 
     .track {

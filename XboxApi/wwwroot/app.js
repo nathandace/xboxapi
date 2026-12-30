@@ -3,7 +3,7 @@
 const REFRESH_MS = 60 * 1000;
 // Playing at 1 AM belongs to the evening before, so a day in the history runs from 5 AM to 5 AM
 const DAY_STARTS_AT_HOUR = 5;
-// A shorter break than this is still the same sitting, as in the history the app records
+// A shorter break than this counts as playing, as it does when the app records history
 const BREAK_MS = 10 * 60 * 1000;
 
 const DEVICE_NAMES = {
@@ -109,7 +109,13 @@ async function loadAccounts() {
 async function loadHistory() {
     try {
         const latest = await api(`/xbox/history?days=${byId('historyDays').value}`);
-        if (latest.success) sessions = latest.sessions.map(session => ({ ...session, start: new Date(session.start), end: new Date(session.end) }));
+        if (latest.success) {
+            sessions = latest.sessions.map(session => ({
+                ...session,
+                start: new Date(session.start),
+                end: session.ongoing ? new Date() : new Date(session.end)
+            }));
+        }
     } catch (error) {
         console.error('Could not load history:', error);
     }
@@ -187,7 +193,7 @@ function renderFamily() {
 function renderPlaying(member) {
     const since = sittingStart(member.gamertag);
     const today = playedToday(member.gamertag);
-    const sitting = since && Date.now() - since;
+    const sitting = since && new Date() - since;
     const detail = [member.deviceType && deviceName(member.deviceType), member.richPresence].filter(Boolean).join(' · ');
 
     return el('li', { class: 'now person' },
@@ -222,7 +228,7 @@ function renderOther(member) {
         today ? el('p', { class: 'today' }, el('b', {}, duration(today)), el('span', { class: 'quiet' }, 'played today')) : null);
 }
 
-const initial = gamertag => el('span', { class: 'art', 'aria-hidden': 'true' }, gamertag.charAt(0).toUpperCase());
+const initial = (gamertag, className = 'art') => el('span', { class: className, 'aria-hidden': 'true' }, gamertag.charAt(0).toUpperCase());
 
 // When someone sat down to play, across changes of game. Null if the recorder hasn't seen them yet.
 function sittingStart(gamertag) {
@@ -266,12 +272,13 @@ function dayName(key) {
     return new Date(key).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
 }
 
-// Time spent playing, counting overlapping sessions (a phone and a console, say) once
+// Time spent playing, counting overlapping sessions (a phone and a console, say) once, and short breaks as playing
 function timePlayed(list) {
     let total = 0;
-    let reached = 0;
+    let reached = null;
     for (const session of [...list].sort((a, b) => a.start - b.start)) {
-        total += Math.max(0, session.end - Math.max(session.start, reached));
+        const from = reached !== null && session.start - reached <= BREAK_MS ? reached : session.start;
+        total += Math.max(0, session.end - from);
         reached = Math.max(reached, session.end);
     }
     return total;
@@ -302,7 +309,7 @@ function renderHistory(firstRun) {
         chips.dataset.signature = signature;
         chips.replaceChildren(...[null, ...people].map(person =>
             el('button', { type: 'button', 'data-person': person || '', onclick: () => { historyPerson = person; render(); } },
-                firstImage('avatar', [pictures.get(person)], ''), person || 'Everyone')));
+                person ? firstImage('avatar', [pictures.get(person)], initial(person, 'avatar')) : null, person || 'Everyone')));
     }
     for (const chip of chips.children) chip.setAttribute('aria-pressed', String(chip.dataset.person === (historyPerson || '')));
 
@@ -469,8 +476,28 @@ async function removeAccount(account) {
     await refresh();
 }
 
+// ---- Light and dark
+
+function labelTheme() {
+    const label = document.documentElement.dataset.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+    byId('theme').title = label;
+    byId('theme').setAttribute('aria-label', label);
+}
+
+function switchTheme() {
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    // Back to what the device uses means following the device again
+    if (theme === (deviceTheme.matches ? 'dark' : 'light')) localStorage.removeItem('theme');
+    else localStorage.setItem('theme', theme);
+    applyTheme();
+    labelTheme();
+}
+
 // ---- Start
 
+byId('theme').addEventListener('click', switchTheme);
+deviceTheme.addEventListener('change', () => { applyTheme(); labelTheme(); });
+labelTheme();
 for (const button of document.querySelectorAll('[data-sign-in]')) button.addEventListener('click', startSignIn);
 byId('cancelSignIn').addEventListener('click', endSignIn);
 byId('checkNow').addEventListener('click', checkNow);

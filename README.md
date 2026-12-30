@@ -30,7 +30,7 @@ See what everyone in your Xbox family group is playing, how long they have playe
 
 3. **Open Management UI**: http://localhost:5000
 
-   **Alternative**: View API documentation at http://localhost:5000/swagger (only when run this way, not on the Pi)
+   **API reference**: http://localhost:5000/swagger, also linked at the bottom of the page. It is generated from the code
 
 ## 👤 User Authentication
 
@@ -171,13 +171,15 @@ sudo systemctl stop xbox-api-dotnet
 The Xbox API includes a built-in web interface for easy management:
 
 ### Features
-- **Playing Now**: Each person's game, how long they have been playing without a break of 10 minutes or more, their total for today, and their gamerscore in that game. Updates every minute
+- **Playing Now**: Each person's game, how long they have been playing, their total for today, and their gamerscore in that game. Updates every minute
 - **Everyone Else**: When they were last seen, on what, and how long they played today
 - **Play History**: A timeline of each day, with the hours after midnight shaded, so a late night stands out. Select a person's row for exact times
 - **Accounts**: Add or remove Microsoft accounts, with a warning if one needs to sign in again
+- **Light and Dark**: Follows your device until you use the button at the top, which each device remembers
 - **Pictures**: Cover art and profile pictures from Xbox, with nothing to set up
 
 ### Play History
+- A break shorter than 10 minutes, such as changing games, counts as playing
 - The app checks once a minute and records only while it is running, so times are accurate to about a minute
 - A day runs from 5 AM to 5 AM, so playing past midnight counts towards the evening before
 - A game left open on a console that is still on counts as playing
