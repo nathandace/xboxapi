@@ -565,6 +565,7 @@ button.danger {
 
 .hours {
     position: relative;
+    height: 1.5rem;
     line-height: 1.5rem;
     color: var(--quiet);
     font-size: 0.8125rem;
@@ -773,6 +774,19 @@ footer {
         grid-column: 1 / -1;
     }
 
+    .section-head {
+        column-gap: 8px;
+    }
+
+    .section-head label {
+        gap: 8px;
+    }
+
+    .section-head select {
+        padding-inline: 12px 32px;
+        background-position: right 18px center, right 12px center;
+    }
+
     .total {
         grid-area: auto;
     }
@@ -788,5 +802,16 @@ footer {
     .played li {
         grid-template-columns: 9.5em minmax(0, 1fr);
         gap: 0 12px;
+    }
+}
+
+/* No room for the word beside the title, but screen readers still need it */
+@media (max-width: 380px) {
+    .section-head label span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
     }
 }
