@@ -19,7 +19,8 @@ builder.Services.AddControllers()
     });
 
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+    options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, "XboxApi.xml")));
 builder.Services.AddMemoryCache(options =>
 {
     options.ExpirationScanFrequency = TimeSpan.FromMinutes(1);
@@ -65,11 +66,9 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
+// The page links to this as its API reference
+app.UseSwagger();
+app.UseSwaggerUI(options => options.DocumentTitle = "Xbox API reference");
 
 app.UseSerilogRequestLogging();
 app.UseCors();

@@ -25,7 +25,7 @@ Lovelace dashboard card examples for displaying Xbox gaming data with various la
 ### 1. Configure REST Sensors
 
 1. Open your Home Assistant `configuration.yaml` file
-2. Copy the contents of `home-assistant-rest-config.yaml` 
+2. Copy the contents of `home-assistant-rest-config.yaml`. If you already have a `rest:` section, add the entries to it instead of starting a second one
 3. **Important:** Update the resource URLs to match your deployment:
    - Development: `http://localhost:5000`
    - Production: `http://your-pi-ip:5000` (replace with your Raspberry Pi IP)
@@ -35,15 +35,13 @@ Lovelace dashboard card examples for displaying Xbox gaming data with various la
 
 1. Go to your Home Assistant dashboard
 2. Edit dashboard → Add Card → Manual Card
-3. Copy any card configuration from `home-assistant-dashboard-cards.yaml`
+3. Copy the lines under one name (such as `xbox_family_card:`) from `home-assistant-dashboard-cards.yaml`, without the name itself
 4. Paste into the card configuration
 5. Save the card
 
-### 3. Optional: Add Placeholder Images
+### 3. Optional: Add a Home Screen Image
 
-For better visual experience, add these optional images to your Home Assistant `www` folder:
-- `xbox-placeholder.png` - Default image when no cover art is available
-- `xbox-home.png` - Image to show when Xbox is on home screen
+The complete dashboard example shows `xbox-home.png` when nobody is playing. To use it, add your own image with that name to your Home Assistant `www` folder.
 
 ## Available Sensors
 
@@ -57,6 +55,8 @@ After configuration, you'll have these sensors:
 | `sensor.xbox_family` | Number of family members in a game, with everyone in the `members` attribute |
 | `sensor.xbox_child_example` | What one child is playing; copy it for each child and set their gamertag |
 | `sensor.xbox_api_health` | API health status |
+
+Each person in the `members` attribute has a `gamertag`, `role`, `state`, `game`, `deviceType`, `richPresence`, `coverArtUrl`, `profilePicUrl`, `currentGamerscore`, `totalGamerscore` and `lastSeen`. Anything unknown is `null`.
 
 ## Automation Examples
 

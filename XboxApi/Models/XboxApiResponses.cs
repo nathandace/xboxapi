@@ -160,6 +160,24 @@ public class GameTitle
 
     [JsonPropertyName("titleHistory")]
     public TitleHistory? TitleHistory { get; set; }
+
+    [JsonPropertyName("achievement")]
+    public GameAchievement? Achievement { get; set; }
+}
+
+/// <summary>
+/// Progress in one game. Xbox also sends a total number of achievements, but it is 0 for many games.
+/// </summary>
+public class GameAchievement
+{
+    [JsonPropertyName("currentAchievements")]
+    public int CurrentAchievements { get; set; }
+
+    [JsonPropertyName("currentGamerscore")]
+    public int CurrentGamerscore { get; set; }
+
+    [JsonPropertyName("totalGamerscore")]
+    public int TotalGamerscore { get; set; }
 }
 
 public class TitleHistory
@@ -184,6 +202,8 @@ public class ActiveGame
     public string? CoverArtUrl { get; set; }
     public string? DeviceType { get; set; }
     public string? RichPresence { get; set; }
+    public int? CurrentGamerscore { get; set; }
+    public int? TotalGamerscore { get; set; }
 }
 
 public class UserInGame
@@ -191,6 +211,7 @@ public class UserInGame
     public string Username { get; set; } = string.Empty;
     public string Gamertag { get; set; } = string.Empty;
     public string Game { get; set; } = string.Empty;
+    public string? ProfilePicUrl { get; set; }
 }
 
 public class FamilyStatusResponse
@@ -210,6 +231,9 @@ public class FamilyMemberStatus
     public string? CoverArtUrl { get; set; }
     public string? DeviceType { get; set; }
     public string? RichPresence { get; set; }
+    public string? ProfilePicUrl { get; set; }
+    public int? CurrentGamerscore { get; set; }
+    public int? TotalGamerscore { get; set; }
     public DateTime? LastSeen { get; set; }
 }
 

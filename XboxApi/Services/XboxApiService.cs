@@ -12,6 +12,7 @@ public class XboxApiService : IXboxApiService
     private readonly ILogger<XboxApiService> _logger;
     private const int CacheExpirationSeconds = 30;
     private static readonly TimeSpan FamilyCacheDuration = TimeSpan.FromHours(1);
+    private static readonly TimeSpan ProgressCacheDuration = TimeSpan.FromMinutes(5);
     private static readonly string[] XboxDeviceTypes = { "Scarlett", "XboxOne", "XboxSeriesX", "Xbox360", "XboxSeriesS" };
 
     /// <summary>
@@ -100,22 +101,39 @@ public class XboxApiService : IXboxApiService
     }
 
     /// <summary>
-    /// Retrieves recent games and gaming history for a user
+    /// Retrieves the games someone played recently, with their progress in each
     /// </summary>
-    /// <param name="username">The authenticated username</param>
-    /// <returns>Xbox games data including recent titles and achievements</returns>
-    public async Task<XboxGames> GetGamesAsync(string username)
+    /// <param name="name">An authenticated username, or the gamertag of anyone in the family group</param>
+    /// <returns>Recent games, newest first</returns>
+    public async Task<XboxGames> GetGamesAsync(string name)
+    {
+        var player = (await GetHouseholdAsync()).Players.FirstOrDefault(p => p.Gamertag.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+        // Unlike the other services, this one does not accept "me"
+        var xuid = player?.Presence.Xuid ?? (await GetPresenceAsync(name)).Xuid;
+        return await GetTitlesAsync(player?.ReadBy ?? name, xuid, "titlehistory/decoration/achievement,image");
+    }
+
+    /// <summary>
+    /// Asks Xbox about the games one person has played
+    /// </summary>
+    /// <param name="username">The authenticated username to ask as</param>
+    /// <param name="xuid">Xbox user id of the person</param>
+    /// <param name="query">Which titles, and what to include about them</param>
+    /// <returns>The matching titles</returns>
+    private async Task<XboxGames> GetTitlesAsync(string username, string xuid, string query)
     {
         return await MakeAuthenticatedApiCallAsync<XboxGames>(
             username,
             async (authHeader) =>
             {
                 var request = new HttpRequestMessage(HttpMethod.Get,
-                    "https://titlehub.xboxlive.com/users/me/titles/titlehistory/decoration/detail");
-                
+                    $"https://titlehub.xboxlive.com/users/xuid({xuid})/titles/{query}");
+
                 request.Headers.Add("Authorization", authHeader);
                 request.Headers.Add("x-xbl-contract-version", "2");
                 request.Headers.Add("Accept", "application/json");
+                request.Headers.Add("Accept-Language", "en-US");
 
                 return await _httpClient.SendAsync(request);
             });
@@ -174,6 +192,8 @@ public class XboxApiService : IXboxApiService
         {
             var active = FindActiveTitle(player.Presence, XboxDeviceTypes.Contains)
                 ?? FindActiveTitle(player.Presence, _ => true);
+            var coverArt = active == null ? Task.FromResult<string?>(null) : GetCoverArtAsync(household, active.Value.Title.Id);
+            var progress = active == null ? null : await GetProgressAsync(player, active.Value.Title.Id);
 
             return new FamilyMemberStatus
             {
@@ -181,7 +201,10 @@ public class XboxApiService : IXboxApiService
                 Role = player.Role,
                 State = player.Presence.State,
                 Game = active?.Title.Name,
-                CoverArtUrl = active == null ? null : await GetCoverArtAsync(household, active.Value.Title.Id),
+                CoverArtUrl = await coverArt,
+                ProfilePicUrl = player.ProfilePicUrl,
+                CurrentGamerscore = progress?.CurrentGamerscore,
+                TotalGamerscore = progress?.TotalGamerscore,
                 DeviceType = active?.Device.Type ?? player.Presence.Devices.FirstOrDefault()?.Type ?? player.Presence.LastSeen?.DeviceType,
                 RichPresence = active?.Title.Activity?.RichPresence,
                 // Xbox sends UTC without saying so
@@ -249,19 +272,111 @@ public class XboxApiService : IXboxApiService
     }
 
     /// <summary>
-    /// Makes an Xbox image URL secure and, where the host can resize, small
+    /// Looks up how far someone is through a game, remembering the answer for a few minutes
+    /// </summary>
+    /// <param name="player">The person playing</param>
+    /// <param name="titleId">Xbox title id of the game</param>
+    /// <returns>Their progress, or null if it is hidden or the game has no gamerscore</returns>
+    private async Task<GameAchievement?> GetProgressAsync(Player player, string titleId)
+    {
+        var cacheKey = $"progress_{player.Presence.Xuid}_{titleId}";
+        if (_cache.TryGetValue(cacheKey, out GameAchievement? cached))
+        {
+            return cached;
+        }
+
+        GameAchievement? progress = null;
+        try
+        {
+            var games = await GetTitlesAsync(player.ReadBy, player.Presence.Xuid, $"titleid({titleId})/decoration/achievement");
+            progress = games.Titles.FirstOrDefault()?.Achievement is { TotalGamerscore: > 0 } found ? found : null;
+        }
+        catch (Exception ex)
+        {
+            // Like pictures, optional
+            _logger.LogWarning(ex, "Failed to get progress in title {TitleId}", titleId);
+        }
+
+        _cache.Set(cacheKey, progress, ProgressCacheDuration);
+        return progress;
+    }
+
+    /// <summary>
+    /// Looks up profile pictures, remembering the answer because they rarely change
+    /// </summary>
+    /// <param name="username">The authenticated username to ask as</param>
+    /// <param name="xuids">Xbox user ids of the people</param>
+    /// <returns>Picture URL by Xbox user id, without anyone whose picture could not be read</returns>
+    private async Task<Dictionary<string, string>> GetProfilePicturesAsync(string username, List<string> xuids)
+    {
+        var cacheKey = $"profile_pictures_{string.Join(",", xuids.Order())}";
+        if (_cache.TryGetValue(cacheKey, out Dictionary<string, string>? cached))
+        {
+            return cached!;
+        }
+
+        var pictures = new Dictionary<string, string>();
+        try
+        {
+            var profiles = await MakeAuthenticatedApiCallAsync<XboxProfile>(
+                username,
+                async (authHeader) =>
+                {
+                    var request = new HttpRequestMessage(HttpMethod.Post, "https://profile.xboxlive.com/users/batch/profile/settings")
+                    {
+                        Content = JsonContent.Create(new { userIds = xuids, settings = new[] { "GameDisplayPicRaw" } })
+                    };
+
+                    request.Headers.Add("Authorization", authHeader);
+                    request.Headers.Add("x-xbl-contract-version", "3");
+                    request.Headers.Add("Accept", "application/json");
+
+                    return await _httpClient.SendAsync(request);
+                });
+
+            foreach (var profile in profiles.ProfileUsers)
+            {
+                var url = ToSecureUrl(profile.Settings.FirstOrDefault(setting => setting.Id == "GameDisplayPicRaw")?.Value?.ToString());
+                if (url != null)
+                {
+                    // The original is 1080 pixels wide and can be over a megabyte
+                    pictures[profile.Id] = url.Contains('?') ? url + "&w=208&h=208" : url;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to get profile pictures");
+        }
+
+        _cache.Set(cacheKey, pictures, FamilyCacheDuration);
+        return pictures;
+    }
+
+    /// <summary>
+    /// Makes a cover art URL secure and, where the host can resize, small
     /// </summary>
     /// <param name="displayImage">The image URL from Xbox, up to 2160 pixels wide</param>
     /// <returns>The URL to show, or null if there is no usable image</returns>
     private static string? ToCoverArtUrl(string? displayImage)
     {
-        if (!Uri.TryCreate(displayImage, UriKind.Absolute, out var uri))
+        var url = ToSecureUrl(displayImage);
+        return url != null && new Uri(url) is { Host: "store-images.s-microsoft.com", Query: "" } ? url + "?w=256&h=256" : url;
+    }
+
+    /// <summary>
+    /// Makes an image URL use https
+    /// </summary>
+    /// <param name="url">The URL from Xbox, which is often plain http</param>
+    /// <returns>The secure URL, or null if there is none</returns>
+    private static string? ToSecureUrl(string? url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out _))
         {
             return null;
         }
 
-        var url = displayImage.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "https://" + displayImage[7..] : displayImage;
-        return uri.Host == "store-images.s-microsoft.com" && uri.Query.Length == 0 ? url + "?w=256&h=256" : url;
+        return url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "https://" + url[7..] : url;
     }
 
     /// <summary>
@@ -310,21 +425,20 @@ public class XboxApiService : IXboxApiService
         if (activeUsers.Any())
         {
             var firstUser = activeUsers.First()!;
+            var coverArt = GetCoverArtAsync(household, firstUser.GameId);
+            var progress = await GetProgressAsync(firstUser.Player, firstUser.GameId);
             response.ActiveGame = new ActiveGame
             {
                 Id = firstUser.GameId,
                 Name = firstUser.GameName,
-                CoverArtUrl = await GetCoverArtAsync(household, firstUser.GameId),
+                CoverArtUrl = await coverArt,
+                CurrentGamerscore = progress?.CurrentGamerscore,
+                TotalGamerscore = progress?.TotalGamerscore,
                 DeviceType = firstUser.DeviceType,
                 RichPresence = firstUser.RichPresence
             };
 
-            response.Users = activeUsers.Select(u => new UserInGame
-            {
-                Username = u!.Username,
-                Gamertag = u.Gamertag,
-                Game = u.GameName
-            }).ToList();
+            response.Users = activeUsers.Select(u => ToUserInGame(u!)).ToList();
         }
         else
         {
@@ -355,7 +469,7 @@ public class XboxApiService : IXboxApiService
         return household.Players
             .Select(FindActiveGame)
             .Where(game => game?.GameId == gameId)
-            .Select(game => new UserInGame { Username = game!.Username, Gamertag = game.Gamertag, Game = game.GameName })
+            .Select(game => ToUserInGame(game!))
             .ToList();
     }
 
@@ -390,6 +504,12 @@ public class XboxApiService : IXboxApiService
             .Concat(family.Values.Where(player => !signedInXuids.Contains(player.Presence.Xuid)))
             .ToList();
 
+        if (everyone.Count > 0)
+        {
+            var pictures = await GetProfilePicturesAsync(everyone[0].ReadBy, everyone.Select(player => player.Presence.Xuid).ToList());
+            everyone = everyone.Select(player => player with { ProfilePicUrl = pictures.GetValueOrDefault(player.Presence.Xuid) }).ToList();
+        }
+
         var error = signedInResults.Contains(null) ? "Could not read presence for every signed-in account"
             : families.Any(players => players == null) ? "Could not read the family group"
             : null;
@@ -409,7 +529,7 @@ public class XboxApiService : IXboxApiService
         try
         {
             var gamertag = await _authService.GetStoredGamertagAsync(username) ?? username;
-            return new Player(username, gamertag, null, await GetPresenceAsync(username));
+            return new Player(username, gamertag, null, await GetPresenceAsync(username), username);
         }
         catch (Exception ex)
         {
@@ -438,7 +558,7 @@ public class XboxApiService : IXboxApiService
             var presences = await GetPresenceBatchAsync(signedIn.Username, members.Keys);
             return presences
                 .Where(presence => members.ContainsKey(presence.Xuid))
-                .Select(presence => new Player(members[presence.Xuid].Gamertag!, members[presence.Xuid].Gamertag!, members[presence.Xuid].Role, presence))
+                .Select(presence => new Player(members[presence.Xuid].Gamertag!, members[presence.Xuid].Gamertag!, members[presence.Xuid].Role, presence, signedIn.Username))
                 .ToList();
         }
         catch (Exception ex)
@@ -580,14 +700,21 @@ public class XboxApiService : IXboxApiService
 
         return new ActiveGameInfo
         {
-            Username = player.Username,
-            Gamertag = player.Gamertag,
+            Player = player,
             GameId = active.Title.Id,
             GameName = active.Title.Name,
             DeviceType = active.Device.Type,
             RichPresence = active.Title.Activity?.RichPresence
         };
     }
+
+    private static UserInGame ToUserInGame(ActiveGameInfo active) => new()
+    {
+        Username = active.Player.Username,
+        Gamertag = active.Player.Gamertag,
+        Game = active.GameName,
+        ProfilePicUrl = active.Player.ProfilePicUrl
+    };
 
     /// <summary>
     /// Finds the title in the foreground on the first matching device
@@ -609,7 +736,8 @@ public class XboxApiService : IXboxApiService
         return null;
     }
 
-    private record Player(string Username, string Gamertag, string? Role, XboxPresence Presence);
+    // ReadBy is the authenticated username whose sign-in can see this person
+    private record Player(string Username, string Gamertag, string? Role, XboxPresence Presence, string ReadBy, string? ProfilePicUrl = null);
 
     private record Household(List<Player> Players, string? Error, DateTime ReadAt, string? ReadBy);
 
@@ -622,8 +750,7 @@ public class XboxApiService : IXboxApiService
 
     private class ActiveGameInfo
     {
-        public string Username { get; init; } = string.Empty;
-        public string Gamertag { get; init; } = string.Empty;
+        public required Player Player { get; init; }
         public string GameId { get; init; } = string.Empty;
         public string GameName { get; init; } = string.Empty;
         public string? DeviceType { get; init; }
