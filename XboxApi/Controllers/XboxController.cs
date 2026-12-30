@@ -237,6 +237,29 @@ public class XboxController : ControllerBase
     }
 
     /// <summary>
+    /// Get what everyone in the family group is doing, using one parent's sign-in
+    /// </summary>
+    /// <returns>Each member's state, game and device; 502 with whoever could be read if Xbox Live failed</returns>
+    [HttpGet("family")]
+    public async Task<ActionResult<FamilyStatusResponse>> GetFamilyStatus()
+    {
+        try
+        {
+            var family = await _xboxApiService.GetFamilyStatusAsync();
+            return family.Success ? Ok(family) : StatusCode(502, family);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to get family status");
+            return StatusCode(500, new FamilyStatusResponse
+            {
+                Success = false,
+                Error = "Failed to get family status"
+            });
+        }
+    }
+
+    /// <summary>
     /// Get Xbox status for all authenticated users
     /// </summary>
     /// <returns>Status data for all authenticated users</returns>

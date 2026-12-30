@@ -205,6 +205,10 @@ body {
     background: #28a745;
 }
 
+.status-offline {
+    background: #adb5bd;
+}
+
 .status-expired {
     background: #ffc107;
 }

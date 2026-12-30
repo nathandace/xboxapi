@@ -12,6 +12,8 @@ public class XboxApiService : IXboxApiService
     private readonly IMemoryCache _cache;
     private readonly ILogger<XboxApiService> _logger;
     private const int CacheExpirationSeconds = 30;
+    private static readonly TimeSpan FamilyCacheDuration = TimeSpan.FromHours(1);
+    private static readonly string[] XboxDeviceTypes = { "Scarlett", "XboxOne", "XboxSeriesX", "Xbox360", "XboxSeriesS" };
 
     /// <summary>
     /// Initializes a new instance of the XboxApiService class
@@ -166,7 +168,40 @@ public class XboxApiService : IXboxApiService
     }
 
     /// <summary>
-    /// Retrieves combined Xbox status for all authenticated users
+    /// Retrieves what each member of the family group is doing, on any device
+    /// </summary>
+    /// <returns>Every family member's status, with an error if some could not be read</returns>
+    public async Task<FamilyStatusResponse> GetFamilyStatusAsync()
+    {
+        var household = await GetHouseholdAsync();
+
+        return new FamilyStatusResponse
+        {
+            Success = household.Error == null,
+            Error = household.Error,
+            Timestamp = DateTime.UtcNow,
+            Members = household.Players.Select(player =>
+            {
+                var active = FindActiveTitle(player.Presence, XboxDeviceTypes.Contains)
+                    ?? FindActiveTitle(player.Presence, _ => true);
+
+                return new FamilyMemberStatus
+                {
+                    Gamertag = player.Gamertag,
+                    Role = player.Role,
+                    State = player.Presence.State,
+                    Game = active?.Title.Name,
+                    DeviceType = active?.Device.Type ?? player.Presence.Devices.FirstOrDefault()?.Type ?? player.Presence.LastSeen?.DeviceType,
+                    RichPresence = active?.Title.Activity?.RichPresence,
+                    // Xbox sends UTC without saying so
+                    LastSeen = player.Presence.LastSeen is { } seen ? DateTime.SpecifyKind(seen.Timestamp, DateTimeKind.Utc) : null
+                };
+            }).ToList()
+        };
+    }
+
+    /// <summary>
+    /// Retrieves combined Xbox status for all signed-in users and their family groups
     /// </summary>
     /// <returns>Combined status showing active games and players</returns>
     public async Task<XboxStatusResponse> GetCombinedStatusAsync()
@@ -199,24 +234,8 @@ public class XboxApiService : IXboxApiService
             return emptyResponse;
         }
 
-        var userPresenceTasks = users.Select(async username =>
-        {
-            try
-            {
-                var gamertag = await _authService.GetStoredGamertagAsync(username) ?? username;
-                var presence = await GetPresenceAsync(username);
-
-                return FindActiveGame(username, gamertag, presence);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to get presence for user {Username}", username);
-                return null;
-            }
-        });
-
-        var userResults = await Task.WhenAll(userPresenceTasks);
-        var activeUsers = userResults.Where(u => u != null).ToList();
+        var household = await GetHouseholdAsync();
+        var activeUsers = household.Players.Select(FindActiveGame).Where(u => u != null).ToList();
 
         var response = new XboxStatusResponse
         {
@@ -280,30 +299,158 @@ public class XboxApiService : IXboxApiService
     /// <returns>List of users currently playing the specified game</returns>
     public async Task<List<UserInGame>> GetPlayersInGameAsync(string gameId)
     {
-        var users = await _authService.GetAuthenticatedUsersAsync();
-        var tasks = users.Select(async username =>
+        var household = await GetHouseholdAsync();
+        return household.Players
+            .Select(FindActiveGame)
+            .Where(game => game?.GameId == gameId)
+            .Select(game => new UserInGame { Username = game!.Username, Gamertag = game.Gamertag })
+            .ToList();
+    }
+
+    /// <summary>
+    /// Gets the presence of every signed-in user and everyone in their family groups, each person once
+    /// </summary>
+    /// <returns>Signed-in users first, then family, with an error if anyone could not be read</returns>
+    private async Task<Household> GetHouseholdAsync()
+    {
+        const string cacheKey = "xbox_household";
+        if (_cache.TryGetValue(cacheKey, out Household? cached))
         {
-            try
-            {
-                var gamertag = await _authService.GetStoredGamertagAsync(username) ?? username;
-                var presence = await GetPresenceAsync(username);
+            return cached!;
+        }
 
-                var activeGame = FindActiveGame(username, gamertag, presence);
-                return activeGame?.GameId == gameId ? new UserInGame
+        var usernames = await _authService.GetAuthenticatedUsersAsync();
+        var signedInResults = await Task.WhenAll(usernames.Select(GetSignedInPlayerAsync));
+
+        // Usernames are only labels, so one Xbox account can be saved under several
+        var signedIn = signedInResults.OfType<Player>().DistinctBy(player => player.Presence.Xuid).ToList();
+        var families = await Task.WhenAll(signedIn.Select(GetFamilyPlayersAsync));
+
+        // The same person can be in several families. A sign-in that may see their activity beats one that may not.
+        var family = families.OfType<List<Player>>().SelectMany(players => players)
+            .GroupBy(player => player.Presence.Xuid)
+            .Select(group => group.OrderByDescending(p => p.Presence.State != "Offline").ThenByDescending(p => p.Presence.LastSeen != null).First())
+            .ToDictionary(player => player.Presence.Xuid);
+
+        var signedInXuids = signedIn.Select(player => player.Presence.Xuid).ToHashSet();
+        var everyone = signedIn
+            .Select(player => player with { Role = family.GetValueOrDefault(player.Presence.Xuid)?.Role })
+            .Concat(family.Values.Where(player => !signedInXuids.Contains(player.Presence.Xuid)))
+            .ToList();
+
+        var error = signedInResults.Contains(null) ? "Could not read presence for every signed-in account"
+            : families.Any(players => players == null) ? "Could not read the family group"
+            : null;
+
+        var household = new Household(everyone, error);
+        _cache.Set(cacheKey, household, TimeSpan.FromSeconds(CacheExpirationSeconds));
+        return household;
+    }
+
+    /// <summary>
+    /// Gets a signed-in user's own presence
+    /// </summary>
+    /// <param name="username">The authenticated username</param>
+    /// <returns>The player, or null if Xbox Live could not be read</returns>
+    private async Task<Player?> GetSignedInPlayerAsync(string username)
+    {
+        try
+        {
+            var gamertag = await _authService.GetStoredGamertagAsync(username) ?? username;
+            return new Player(username, gamertag, null, await GetPresenceAsync(username));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to get presence for user {Username}", username);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Gets the presence of everyone in a signed-in user's family group, including that user
+    /// </summary>
+    /// <param name="signedIn">The signed-in player whose family to read</param>
+    /// <returns>The family members, or null if Xbox Live could not be read</returns>
+    private async Task<List<Player>?> GetFamilyPlayersAsync(Player signedIn)
+    {
+        try
+        {
+            var members = (await GetFamilyAsync(signedIn.Username, signedIn.Presence.Xuid))
+                .Where(member => !string.IsNullOrEmpty(member.Xuid) && !string.IsNullOrEmpty(member.Gamertag))
+                .ToDictionary(member => member.Xuid!);
+            if (members.Count == 0)
+            {
+                return new List<Player>();
+            }
+
+            var presences = await GetPresenceBatchAsync(signedIn.Username, members.Keys);
+            return presences
+                .Where(presence => members.ContainsKey(presence.Xuid))
+                .Select(presence => new Player(members[presence.Xuid].Gamertag!, members[presence.Xuid].Gamertag!, members[presence.Xuid].Role, presence))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to read the family group for user {Username}", signedIn.Username);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Retrieves the members of a user's family group. Microsoft does not document this endpoint.
+    /// </summary>
+    /// <param name="username">The authenticated username</param>
+    /// <param name="xuid">That user's Xbox user id</param>
+    /// <returns>Family members, cached because the group rarely changes</returns>
+    private async Task<List<FamilyUser>> GetFamilyAsync(string username, string xuid)
+    {
+        var cacheKey = $"xbox_family_{xuid}";
+        if (_cache.TryGetValue(cacheKey, out List<FamilyUser>? cached))
+        {
+            return cached!;
+        }
+
+        var family = await MakeAuthenticatedApiCallAsync<XboxFamily>(
+            username,
+            async (authHeader) =>
+            {
+                var request = new HttpRequestMessage(HttpMethod.Get,
+                    $"https://accounts.xboxlive.com/family/memberXuid({xuid})");
+
+                request.Headers.Add("Authorization", authHeader);
+                request.Headers.Add("x-xbl-contract-version", "2");
+                request.Headers.Add("Accept", "application/json");
+
+                return await _httpClient.SendAsync(request);
+            });
+
+        _cache.Set(cacheKey, family.FamilyUsers, FamilyCacheDuration);
+        return family.FamilyUsers;
+    }
+
+    /// <summary>
+    /// Retrieves presence for several people in one call
+    /// </summary>
+    /// <param name="username">The authenticated username</param>
+    /// <param name="xuids">Xbox user ids to look up</param>
+    /// <returns>Presence for each person, as far as their privacy settings allow</returns>
+    private async Task<List<XboxPresence>> GetPresenceBatchAsync(string username, IEnumerable<string> xuids)
+    {
+        return await MakeAuthenticatedApiCallAsync<List<XboxPresence>>(
+            username,
+            async (authHeader) =>
+            {
+                var request = new HttpRequestMessage(HttpMethod.Post, "https://userpresence.xboxlive.com/users/batch")
                 {
-                    Username = username,
-                    Gamertag = gamertag
-                } : null;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to check game presence for user {Username}", username);
-                return null;
-            }
-        });
+                    Content = JsonContent.Create(new { users = xuids, level = "all" })
+                };
 
-        var results = await Task.WhenAll(tasks);
-        return results.Where(r => r != null).ToList()!;
+                request.Headers.Add("Authorization", authHeader);
+                request.Headers.Add("x-xbl-contract-version", "3");
+                request.Headers.Add("Accept", "application/json");
+
+                return await _httpClient.SendAsync(request);
+            });
     }
 
     /// <summary>
@@ -334,7 +481,7 @@ public class XboxApiService : IXboxApiService
         if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
         {
             _logger.LogWarning("Received 401 for {Username}, attempting token refresh", username);
-            tokens = await _authService.RefreshTokensAsync(username);
+            tokens = await _authService.RefreshTokensAsync(username, tokens.XstsToken);
             response = await apiCall(tokens.AuthorizationHeader);
         }
 
@@ -368,39 +515,51 @@ public class XboxApiService : IXboxApiService
     }
 
     /// <summary>
-    /// Finds the currently active game from a user's Xbox presence data
+    /// Finds the game a player is currently playing on an Xbox console
     /// </summary>
-    /// <param name="username">The authenticated username</param>
-    /// <param name="gamertag">The user's gamertag</param>
-    /// <param name="presence">Xbox presence data</param>
+    /// <param name="player">The player and their presence</param>
     /// <returns>Active game information if found, null otherwise</returns>
-    private ActiveGameInfo? FindActiveGame(string username, string gamertag, XboxPresence presence)
+    private static ActiveGameInfo? FindActiveGame(Player player)
     {
-        var xboxDeviceTypes = new[] { "Scarlett", "XboxOne", "XboxSeriesX", "Xbox360", "XboxSeriesS" };
-        
-        foreach (var device in presence.Devices)
+        if (FindActiveTitle(player.Presence, XboxDeviceTypes.Contains) is not { } active)
         {
-            if (!xboxDeviceTypes.Contains(device.Type)) continue;
+            return null;
+        }
 
-            foreach (var title in device.Titles)
+        return new ActiveGameInfo
+        {
+            Username = player.Username,
+            Gamertag = player.Gamertag,
+            GameId = active.Title.Id,
+            GameName = active.Title.Name,
+            DeviceType = active.Device.Type,
+            RichPresence = active.Title.Activity?.RichPresence
+        };
+    }
+
+    /// <summary>
+    /// Finds the title in the foreground on the first matching device
+    /// </summary>
+    /// <param name="presence">Xbox presence data</param>
+    /// <param name="includeDevice">Which device types to look at</param>
+    /// <returns>The device and title, or null if nothing but the home screen is open</returns>
+    private static (Device Device, Title Title)? FindActiveTitle(XboxPresence presence, Func<string, bool> includeDevice)
+    {
+        foreach (var device in presence.Devices.Where(device => includeDevice(device.Type)))
+        {
+            var title = device.Titles.FirstOrDefault(t => t.Placement == "Full" && t.State == "Active" && t.Name != "Home");
+            if (title != null)
             {
-                if (title.Placement == "Full" && title.State == "Active" && title.Name != "Home")
-                {
-                    return new ActiveGameInfo
-                    {
-                        Username = username,
-                        Gamertag = gamertag,
-                        GameId = title.Id,
-                        GameName = title.Name,
-                        DeviceType = device.Type,
-                        RichPresence = title.Activity?.RichPresence
-                    };
-                }
+                return (device, title);
             }
         }
 
         return null;
     }
+
+    private record Player(string Username, string Gamertag, string? Role, XboxPresence Presence);
+
+    private record Household(List<Player> Players, string? Error);
 
     private class SafeResult
     {

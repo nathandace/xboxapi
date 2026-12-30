@@ -71,6 +71,39 @@ rest:
           - "coverArtUrl"
         icon: "mdi:image"
 
+  # Everyone in your Xbox family group, on any device
+  - resource: "http://localhost:5000/xbox/family"
+    scan_interval: 90
+    method: GET
+    timeout: 45
+    headers:
+      Connection: "close"
+    sensor:
+      # State is how many members are in a game; the members attribute has the details
+      - name: "Xbox Family"
+        unique_id: xbox_family
+        value_template: >
+          {% if value_json is defined and value_json.success %}
+            {{ value_json.members | selectattr('game') | list | count }}
+          {% else %}
+            unavailable
+          {% endif %}
+        json_attributes:
+          - "members"
+        icon: "mdi:account-child"
+
+      # One sensor per child: copy this block and change the gamertag, name and unique_id
+      - name: "Xbox Child Example"
+        unique_id: xbox_child_example
+        value_template: >
+          {% if value_json is defined and value_json.success %}
+            {% set m = value_json.members | selectattr('gamertag', 'eq', 'CHILD_GAMERTAG') | first | default(none) %}
+            {{ 'unavailable' if m is none else (m.game or m.state) }}
+          {% else %}
+            unavailable
+          {% endif %}
+        icon: "mdi:gamepad-variant"
+
   # API health monitoring endpoint  
   - resource: "http://localhost:5000/health"
     scan_interval: 300  # Check every 5 minutes

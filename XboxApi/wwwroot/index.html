@@ -20,6 +20,11 @@
             <div id="xboxStatusContent"></div>
         </div>
 
+        <div id="familyCard" class="card" style="display: none; margin-bottom: 20px;">
+            <h2>👨‍👩‍👧‍👦 Family</h2>
+            <div id="familyList" class="user-list"></div>
+        </div>
+
         <div class="main-content">
             <div class="left-column">
                 <div class="card">
@@ -80,7 +85,7 @@
     <script>
         let users = [];
         let xboxStatus = null;
-        let currentAuthState = null; // Store the state for authentication
+        let currentSignIn = null; // Flow id of the sign-in being polled
 
         // Load users and Xbox status on page load
         document.addEventListener('DOMContentLoaded', function () {
@@ -101,7 +106,54 @@
             }
         }
 
+        async function loadFamily() {
+            const listElement = document.getElementById('familyList');
+            try {
+                const response = await fetch('/xbox/family');
+                const family = await response.json();
+                const rows = family.members.map(renderFamilyMember);
+
+                if (!family.success) {
+                    const box = document.createElement('div');
+                    box.className = 'error';
+                    box.textContent = `${family.error}. Some people may be missing.`;
+                    rows.unshift(box);
+                }
+
+                listElement.replaceChildren(...rows);
+                document.getElementById('familyCard').style.display = rows.length ? 'block' : 'none';
+            } catch (error) {
+                console.error('Error loading family:', error);
+                listElement.innerHTML = '<div class="error">Error loading family</div>';
+                document.getElementById('familyCard').style.display = 'block';
+            }
+        }
+
+        function renderFamilyMember(member) {
+            const device = member.deviceType ? formatDeviceType(member.deviceType) : null;
+            const online = member.state !== 'Offline';
+            let activity;
+            if (member.game) {
+                activity = `🎮 ${member.game} on ${device}`;
+            } else if (online) {
+                activity = device ? `Online on ${device}, not in a game` : 'Online, not in a game';
+            } else if (member.lastSeen) {
+                activity = `Offline, last seen ${new Date(member.lastSeen).toLocaleString()}${device ? ` on ${device}` : ''}`;
+            } else {
+                activity = 'Offline, or hidden by their privacy settings';
+            }
+
+            const row = document.createElement('div');
+            row.className = `user-item ${member.game ? 'user-active' : ''}`;
+            row.innerHTML = '<div class="user-info"><div class="user-email"></div><div class="user-gamertag"></div></div><div class="user-status"><div class="status-indicator"></div></div>';
+            row.querySelector('.user-email').textContent = member.gamertag;
+            row.querySelector('.user-gamertag').textContent = activity;
+            row.querySelector('.status-indicator').classList.add(online ? 'status-authenticated' : 'status-offline');
+            return row;
+        }
+
         async function loadXboxStatus() {
+            loadFamily();
             try {
                 const response = await fetch('/xbox/status');
                 xboxStatus = await response.json();
@@ -302,7 +354,12 @@
             return deviceNames[deviceType] || deviceType;
         }
 
-        let authWindow = null; // Store reference to the auth window
+        function showAuthError(message) {
+            const box = document.createElement('div');
+            box.className = 'error';
+            box.textContent = message;
+            document.getElementById('addUserMessage').replaceChildren(box);
+        }
 
         async function addUser() {
             const username = document.getElementById('username').value.trim();
@@ -314,139 +371,71 @@
             }
 
             try {
-                messageElement.innerHTML = '<div class="loading">Initiating authentication...</div>';
+                currentSignIn = null;
+                messageElement.innerHTML = '<div class="loading">Starting sign-in...</div>';
 
-                const response = await fetch(`/auth/url?username=${encodeURIComponent(username)}`);
+                const response = await fetch(`/auth/device?username=${encodeURIComponent(username)}`, { method: 'POST' });
                 const data = await response.json();
 
-                if (data.success) {
-                    // Extract state from the auth URL
-                    const url = new URL(data.data);
-                    currentAuthState = url.searchParams.get('state');
-                    
-                    authWindow = window.open(data.data, 'xboxauth', 'width=500,height=600,scrollbars=yes,resizable=yes');
-
-                    messageElement.innerHTML = `
-                        <div class="success">
-                            <p>🚀 Authentication window opened!</p>
-                            <p>Please sign in with <strong>${username}</strong> in the popup window.</p>
-                            <div style="margin-top: 15px; padding: 15px; background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 8px;">
-                                <h4 style="margin: 0 0 10px 0; color: #495057;">Complete Authentication:</h4>
-                                <p style="margin: 0 0 10px 0; font-size: 0.9rem;">After signing in, copy the <strong>entire URL</strong> from the popup's address bar and paste it below:</p>
-                                <input type="text" id="authCode" placeholder="Paste the complete redirect URL here (starts with https://login.live.com/oauth20_desktop.srf?code=...)" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 2px solid #ced4da; border-radius: 6px; font-family: monospace; font-size: 0.85rem;">
-                                <button class="btn btn-primary" onclick="submitAuthCode('${username}')">✅ Complete Authentication</button>
-                            </div>
-                        </div>
-                    `;
-
-                    // Monitor if the popup gets closed manually
-                    const checkClosed = setInterval(() => {
-                        if (authWindow && authWindow.closed) {
-                            clearInterval(checkClosed);
-                            if (messageElement.innerHTML.includes('Authentication window opened')) {
-                                messageElement.innerHTML = '<div class="error">Authentication window was closed. Please try again.</div>';
-                            }
-                        }
-                    }, 1000);
-
-                } else {
-                    messageElement.innerHTML = `<div class="error">Error: ${data.error}</div>`;
-                }
-            } catch (error) {
-                messageElement.innerHTML = `<div class="error">Error: ${error.message}</div>`;
-            }
-        }
-
-
-        async function submitAuthCode(username) {
-            const input = document.getElementById('authCode').value.trim();
-            const messageElement = document.getElementById('addUserMessage');
-
-            if (!input) {
-                messageElement.innerHTML += '<div class="error" style="margin-top: 10px;">Please paste the redirect URL from the popup window</div>';
-                return;
-            }
-
-            // Extract code from either full URL or just the code parameter
-            let code = input;
-            let state = null;
-            
-            try {
-                // Check if input looks like a URL
-                if (input.includes('http') && input.includes('code=')) {
-                    const url = new URL(input);
-                    const extractedCode = url.searchParams.get('code');
-                    const extractedState = url.searchParams.get('state');
-                    if (extractedCode) {
-                        code = extractedCode;
-                        state = extractedState;
-                    }
-                } else if (input.includes('code=')) {
-                    // Handle case where they pasted the query string part
-                    const queryString = input.includes('?') ? input.split('?')[1] : input;
-                    const params = new URLSearchParams(queryString);
-                    const extractedCode = params.get('code');
-                    const extractedState = params.get('state');
-                    if (extractedCode) {
-                        code = extractedCode;
-                        state = extractedState;
-                    }
-                }
-            } catch (error) {
-                console.log('URL parsing failed, assuming direct code input');
-            }
-
-            // Verify state matches if we extracted it
-            if (state && state !== currentAuthState) {
-                messageElement.innerHTML += '<div class="error" style="margin-top: 10px;">Invalid authentication state. Please try again.</div>';
-                return;
-            }
-
-            // Close the auth window if it's still open
-            if (authWindow) {
-                authWindow.close();
-                authWindow = null;
-            }
-
-            completeAuthentication(code);
-        }
-
-        async function completeAuthentication(code) {
-            const messageElement = document.getElementById('addUserMessage');
-
-            try {
-                messageElement.innerHTML = '<div class="loading">Completing authentication...</div>';
-
-                if (!currentAuthState) {
-                    messageElement.innerHTML = '<div class="error">Authentication state lost. Please try again.</div>';
+                if (!data.success) {
+                    showAuthError(`Error: ${data.error}`);
                     return;
                 }
 
-                const response = await fetch(`/auth/callback?code=${encodeURIComponent(code)}&state=${currentAuthState}`, {
-                    method: 'POST'
-                });
+                const signIn = data.data;
+                const link = `${signIn.verificationUri}?otc=${encodeURIComponent(signIn.userCode)}`;
+                currentSignIn = signIn.flowId;
 
-                const data = await response.json();
+                messageElement.innerHTML = `
+                    <div class="success">
+                        <p>Sign in as <strong id="signInUser"></strong> in the Microsoft window. If it asks for a code, enter:</p>
+                        <p id="signInCode" style="font-size: 1.8rem; font-family: monospace; letter-spacing: 3px; margin: 10px 0;"></p>
+                        <p>No window? <a id="signInLink" target="_blank" rel="noopener">Open the Microsoft sign-in page</a>. Any device works.</p>
+                        <p>⏳ This page updates by itself when you finish.</p>
+                    </div>
+                `;
+                document.getElementById('signInUser').textContent = username;
+                document.getElementById('signInCode').textContent = signIn.userCode;
+                document.getElementById('signInLink').href = link;
 
-                if (data.success) {
-                    const username = data.data?.Username || 'User';
-                    messageElement.innerHTML = `
-                        <div class="success">
-                            ✅ Successfully authenticated ${username}!
-                            <br><small>Gamertag: ${data.data?.Gamertag || 'Will be detected shortly'}</small>
-                        </div>
-                    `;
-                    document.getElementById('username').value = '';
-                    setTimeout(() => {
-                        messageElement.innerHTML = '';
-                        loadUsers();
-                        loadXboxStatus();
-                    }, 3000);
-                } else {
-                    messageElement.innerHTML = `<div class="error">Authentication failed: ${data.error}</div>`;
-                }
+                window.open(link, 'xboxauth', 'width=500,height=600,scrollbars=yes,resizable=yes');
+                await waitForSignIn(signIn);
             } catch (error) {
-                messageElement.innerHTML = `<div class="error">Error completing authentication: ${error.message}</div>`;
+                currentSignIn = null;
+                showAuthError(`Error: ${error.message}`);
+            }
+        }
+
+        async function waitForSignIn(signIn) {
+            const messageElement = document.getElementById('addUserMessage');
+
+            while (true) {
+                await new Promise(resolve => setTimeout(resolve, signIn.interval * 1000));
+
+                // Starting another sign-in replaces this one
+                if (currentSignIn !== signIn.flowId) return;
+
+                const response = await fetch(`/auth/device/poll?flowId=${encodeURIComponent(signIn.flowId)}`, { method: 'POST' });
+                const data = await response.json();
+                if (currentSignIn !== signIn.flowId) return;
+
+                if (!data.success) {
+                    currentSignIn = null;
+                    showAuthError(`Authentication failed: ${data.error}`);
+                    return;
+                }
+
+                if (data.data.status === 'complete') {
+                    currentSignIn = null;
+                    const box = document.createElement('div');
+                    box.className = 'success';
+                    box.textContent = `✅ Signed in ${data.data.username} (gamertag: ${data.data.gamertag})`;
+                    messageElement.replaceChildren(box);
+                    document.getElementById('username').value = '';
+                    loadUsers();
+                    loadXboxStatus();
+                    return;
+                }
             }
         }
 

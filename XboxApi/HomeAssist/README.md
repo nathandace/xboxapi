@@ -52,6 +52,8 @@ After configuration, you'll have these sensors:
 | `sensor.xbox_active_game` | Currently playing game name |
 | `sensor.xbox_active_players` | List of active players |
 | `sensor.xbox_cover_art` | Game cover art URL |
+| `sensor.xbox_family` | Number of family members in a game, with everyone in the `members` attribute |
+| `sensor.xbox_child_example` | What one child is playing; copy it for each child and set their gamertag |
 | `sensor.xbox_api_health_net` | API health status |
 
 ## Automation Examples

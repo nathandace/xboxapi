@@ -38,17 +38,17 @@ The Xbox API requires users to authenticate with their Microsoft accounts to acc
 
 1. **Open the Management UI**: Navigate to http://localhost:5000
 2. **Enter Microsoft Email**: In the "Add New User" section, enter the email address associated with your Microsoft/Xbox account
-3. **Click "Add User"**: This opens a Microsoft authentication popup
-4. **Sign In**: Complete the Microsoft OAuth flow in the popup window
-5. **Copy Redirect URL**: After signing in, copy the entire URL from the popup's address bar (starts with `https://login.live.com/oauth20_desktop.srf?code=...`)
-6. **Paste & Complete**: Paste the full URL into the text box and click "Complete Authentication"
-7. **Success!**: Your Xbox account is now authenticated and will appear in the user list
+3. **Click "Add User"**: This shows a short code and opens a Microsoft sign-in window
+4. **Sign In**: Complete the sign-in, entering the code if Microsoft asks for it. You can also open the link on another device
+5. **Success!**: The page notices when you finish, and your Xbox account appears in the user list
 
 ### Authentication Notes
 
 - **Email Requirement**: You must enter the exact email address you'll use to sign in to Microsoft
 - **Token Lifespan**: Xbox tokens last approximately 90 days and will auto-refresh when possible
-- **Multiple Users**: Add multiple Xbox accounts by repeating the process
+- **Family**: Sign in once as a parent. Everyone in your Xbox family group is then monitored without signing in themselves
+- **Hidden Members**: If someone always looks offline, their privacy settings may be hiding them from you. Add them as a friend or change that setting
+- **Multiple Users**: To monitor people outside your family group, add their accounts by repeating the process
 - **Re-authentication**: Use the "Re-auth" button when tokens expire
 
 ### Raspberry Pi Deployment
@@ -69,8 +69,8 @@ The Xbox API requires users to authenticate with their Microsoft accounts to acc
 ## 🔧 API Endpoints
 
 ### Authentication
-- `GET /auth/url?username={username}` - Get OAuth URL
-- `POST /auth/callback?code={code}&state={state}` - Exchange code for tokens
+- `POST /auth/device?username={username}` - Start sign-in; returns the code to enter, the page to enter it on, and a `flowId`
+- `POST /auth/device/poll?flowId={flowId}` - Check the sign-in every `interval` seconds until `status` is `complete`
 - `GET /auth/status?username={username}` - Check auth status
 - `POST /auth/refresh?username={username}` - Refresh tokens
 
@@ -81,6 +81,7 @@ The Xbox API requires users to authenticate with their Microsoft accounts to acc
 - `GET /xbox/games/{username}` - Get recent games
 - `GET /xbox/status/{username}` - Get comprehensive status
 - `GET /xbox/status` - **Main endpoint for Home Assistant**
+- `GET /xbox/family` - What each family member is doing, on any device
 - `GET /xbox/status-all` - Get all users' status
 - `GET /xbox/game/{gameId}/players` - Get players in specific game
 
@@ -215,9 +216,9 @@ Logs are written to:
 
 1. **Authentication Failed**:
    - Ensure you're using the correct Microsoft email address
-   - Check that you copied the complete redirect URL (starts with `https://login.live.com/`)
+   - Finish signing in within 15 minutes, before the code expires
    - Try clearing browser cookies for Microsoft login
-   - Verify the popup window wasn't blocked by your browser
+   - If the popup was blocked, use the link shown next to the code
 
 2. **Service won't start**:
    ```bash

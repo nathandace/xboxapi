@@ -40,6 +40,42 @@ public class XboxPresence
 
     [JsonPropertyName("devices")]
     public List<Device> Devices { get; set; } = new();
+
+    [JsonPropertyName("lastSeen")]
+    public LastSeen? LastSeen { get; set; }
+}
+
+public class LastSeen
+{
+    [JsonPropertyName("deviceType")]
+    public string? DeviceType { get; set; }
+
+    [JsonPropertyName("titleName")]
+    public string? TitleName { get; set; }
+
+    [JsonPropertyName("timestamp")]
+    public DateTime Timestamp { get; set; }
+}
+
+/// <summary>
+/// The family group. Xbox also sends names, emails and purchase settings, which are deliberately not read.
+/// </summary>
+public class XboxFamily
+{
+    [JsonPropertyName("familyUsers")]
+    public List<FamilyUser> FamilyUsers { get; set; } = new();
+}
+
+public class FamilyUser
+{
+    [JsonPropertyName("xuid")]
+    public string? Xuid { get; set; }
+
+    [JsonPropertyName("gamerTag")]
+    public string? Gamertag { get; set; }
+
+    [JsonPropertyName("role")]
+    public string? Role { get; set; }
 }
 
 public class Device
@@ -154,6 +190,25 @@ public class UserInGame
 {
     public string Username { get; set; } = string.Empty;
     public string Gamertag { get; set; } = string.Empty;
+}
+
+public class FamilyStatusResponse
+{
+    public bool Success { get; set; } = true;
+    public string? Error { get; set; }
+    public List<FamilyMemberStatus> Members { get; set; } = new();
+    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
+}
+
+public class FamilyMemberStatus
+{
+    public string Gamertag { get; set; } = string.Empty;
+    public string? Role { get; set; }
+    public string State { get; set; } = string.Empty;
+    public string? Game { get; set; }
+    public string? DeviceType { get; set; }
+    public string? RichPresence { get; set; }
+    public DateTime? LastSeen { get; set; }
 }
 
 public class UserStatusResponse
