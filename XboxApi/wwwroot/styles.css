@@ -76,6 +76,7 @@ header {
     display: grid;
     place-items: center;
     width: 44px;
+    height: 44px;
     padding: 0;
     border-color: var(--line);
     border-radius: 50%;
