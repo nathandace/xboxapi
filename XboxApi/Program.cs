@@ -28,6 +28,8 @@ builder.Services.AddMemoryCache(options =>
 builder.Services.AddSingleton<IXboxAuthService, XboxAuthService>();
 builder.Services.AddSingleton<IConfigService, ConfigService>();
 builder.Services.AddScoped<IXboxApiService, XboxApiService>();
+builder.Services.AddSingleton<IHistoryService, HistoryService>();
+builder.Services.AddHostedService<HistoryRecorder>();
 
 builder.Services.AddHttpClient("XboxAuthClient", client =>
 {

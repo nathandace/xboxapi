@@ -3,6 +3,31 @@
 # 
 # These examples work with the .NET Xbox API sensors defined in home-assistant-rest-config.yaml
 
+# Family Card: everyone in the family group, what they are playing, and where
+# Needs sensor.xbox_family. Pictures and text use a Markdown card because it is the card that accepts templates.
+xbox_family_card:
+  type: markdown
+  title: Xbox Family
+  content: |
+    {% set members = state_attr('sensor.xbox_family', 'members') %}
+    {% set devices = {'Scarlett': 'Xbox Series X/S', 'XboxOne': 'Xbox One', 'iOS': 'iPhone or iPad', 'Win32': 'Windows PC', 'WindowsOneCore': 'Windows PC'} %}
+    {% if members is none %}
+    Can't reach the Xbox app.
+    {% else %}
+    {% for m in members %}
+    {% if m.game %}
+    🟢 **{{ m.gamertag }}** is playing **{{ m.game }}** on {{ devices.get(m.deviceType, m.deviceType) }}
+    {% elif m.state != 'Offline' %}
+    🔵 **{{ m.gamertag }}** is online, not in a game
+    {% elif m.lastSeen %}
+    ⚪ **{{ m.gamertag }}** was last seen {{ relative_time(as_datetime(m.lastSeen)) }} ago
+    {% else %}
+    ⚪ **{{ m.gamertag }}** has no visible activity
+    {% endif %}
+
+    {% endfor %}
+    {% endif %}
+
 # Simple Xbox Status Card
 xbox_simple_card:
   type: vertical-stack
@@ -32,7 +57,7 @@ xbox_simple_card:
           No cover art available
         {% endif %}
 
-# Advanced Xbox Card with Cover Art Background
+# Now Playing Card with Cover Art (hidden when nobody is playing)
 xbox_advanced_card:
   type: conditional
   conditions:
@@ -45,36 +70,14 @@ xbox_advanced_card:
     - entity: sensor.xbox_active_game
       state_not: "Error"
   card:
-    type: picture-elements
-    image: >-
-      {% set cover_state = states('sensor.xbox_cover_art') %}
-      {% if cover_state == 'long_url' %}
-        {{ state_attr('sensor.xbox_cover_art', 'coverArtUrl') }}
-      {% elif cover_state != 'none' and cover_state != 'unavailable' %}
-        {{ cover_state }}
-      {% else %}
-        /local/xbox-placeholder.png
+    type: markdown
+    content: |
+      {% set cover = state_attr('sensor.xbox_cover_art', 'coverArtUrl') %}
+      {% if cover %}<img src="{{ cover }}" width="160">
+
       {% endif %}
-    elements:
-      - type: state-label
-        entity: sensor.xbox_active_game
-        style:
-          top: 90%
-          left: 50%
-          color: white
-          font-size: 16px
-          font-weight: bold
-          text-shadow: 2px 2px 4px rgba(0,0,0,0.8)
-      - type: state-label
-        entity: sensor.xbox_active_players
-        prefix: "👥 "
-        style:
-          top: 10%
-          right: 10%
-          color: white
-          font-size: 12px
-          font-weight: bold
-          text-shadow: 2px 2px 4px rgba(0,0,0,0.8)
+      ## {{ states('sensor.xbox_active_game') }}
+      {{ states('sensor.xbox_active_players') }}
 
 # API Health Monitoring Card
 xbox_health_card:
@@ -133,22 +136,14 @@ xbox_gaming_dashboard:
         - entity: sensor.xbox_active_game
           state_not: "Error"
       card:
-        type: picture-glance
-        title: "🎮 Now Playing"
-        image: >-
-          {% set cover_state = states('sensor.xbox_cover_art') %}
-          {% if cover_state == 'long_url' %}
-            {{ state_attr('sensor.xbox_cover_art', 'coverArtUrl') }}
-          {% elif cover_state != 'none' and cover_state != 'unavailable' %}
-            {{ cover_state }}
-          {% else %}
-            /local/xbox-placeholder.png
+        type: markdown
+        content: |
+          {% set cover = state_attr('sensor.xbox_cover_art', 'coverArtUrl') %}
+          {% if cover %}<img src="{{ cover }}" width="160">
+
           {% endif %}
-        entities:
-          - entity: sensor.xbox_active_game
-            name: Game
-          - entity: sensor.xbox_active_players
-            name: Players
+          ## {{ states('sensor.xbox_active_game') }}
+          {{ states('sensor.xbox_active_players') }}
 
     # Fallback card when no game is active
     - type: conditional
@@ -206,38 +201,15 @@ xbox_complete_dashboard:
         - entity: sensor.xbox_active_game
           state_not: "Error"
       card:
-        type: picture-elements
-        image: >-
-          {% set cover_state = states('sensor.xbox_cover_art') %}
-          {% if cover_state == 'long_url' %}
-            {{ state_attr('sensor.xbox_cover_art', 'coverArtUrl') }}
-          {% elif cover_state != 'none' and cover_state != 'unavailable' %}
-            {{ cover_state }}
-          {% else %}
-            /local/xbox-placeholder.png
+        type: markdown
+        content: |
+          {% set cover = state_attr('sensor.xbox_cover_art', 'coverArtUrl') %}
+          {% if cover %}<img src="{{ cover }}" width="160">
+
           {% endif %}
-        elements:
-          - type: state-label
-            entity: sensor.xbox_active_game
-            style:
-              top: 90%
-              left: 50%
-              color: white
-              font-size: 18px
-              font-weight: bold
-              text-shadow: 2px 2px 4px rgba(0,0,0,0.8)
-              transform: translate(-50%, -50%)
-          - type: state-label
-            entity: sensor.xbox_active_players
-            prefix: "👥 "
-            style:
-              top: 10%
-              right: 10%
-              color: white
-              font-size: 14px
-              font-weight: bold
-              text-shadow: 2px 2px 4px rgba(0,0,0,0.8)
-    
+          ## {{ states('sensor.xbox_active_game') }}
+          {{ states('sensor.xbox_active_players') }}
+
     # No game fallback
     - type: conditional
       conditions:

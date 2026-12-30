@@ -10,6 +10,7 @@ public class XboxController : ControllerBase
 {
     private readonly IXboxApiService _xboxApiService;
     private readonly IXboxAuthService _authService;
+    private readonly IHistoryService _history;
     private readonly ILogger<XboxController> _logger;
 
     /// <summary>
@@ -17,14 +18,17 @@ public class XboxController : ControllerBase
     /// </summary>
     /// <param name="xboxApiService">The Xbox API service</param>
     /// <param name="authService">The Xbox authentication service</param>
+    /// <param name="history">The play history</param>
     /// <param name="logger">The logger instance</param>
     public XboxController(
         IXboxApiService xboxApiService, 
         IXboxAuthService authService,
+        IHistoryService history,
         ILogger<XboxController> logger)
     {
         _xboxApiService = xboxApiService;
         _authService = authService;
+        _history = history;
         _logger = logger;
     }
 
@@ -257,6 +261,20 @@ public class XboxController : ControllerBase
                 Error = "Failed to get family status"
             });
         }
+    }
+
+    /// <summary>
+    /// Get who played what and when, as recorded while this app was running
+    /// </summary>
+    /// <param name="days">How many days back to look, up to the 90 that are kept</param>
+    /// <returns>Play sessions, newest first, with times in UTC</returns>
+    [HttpGet("history")]
+    public ActionResult<HistoryResponse> GetHistory([FromQuery] int days = 7)
+    {
+        return Ok(new HistoryResponse
+        {
+            Sessions = _history.GetSessions(DateTimeOffset.UtcNow.AddDays(-Math.Clamp(days, 1, 90)))
+        });
     }
 
     /// <summary>

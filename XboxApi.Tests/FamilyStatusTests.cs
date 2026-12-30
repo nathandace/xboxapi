@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using XboxApi.Controllers;
 using XboxApi.Models;
 using XboxApi.Services;
@@ -45,6 +46,34 @@ public sealed class FamilyStatusTests : IDisposable
         var player = Assert.Single(body.GetProperty("users").EnumerateArray());
         Assert.Equal("KidPlaying", player.GetProperty("gamertag").GetString());
         Assert.Equal("KidPlaying", player.GetProperty("username").GetString());
+        Assert.Equal("Hunting Game", player.GetProperty("game").GetString());
+    }
+
+    [Fact]
+    public async Task Family_lists_people_who_are_playing_first()
+    {
+        var (_, body) = await GetAsync("/xbox/family");
+
+        Assert.Equal("KidOffline", body.GetProperty("members").EnumerateArray().Last().GetProperty("gamertag").GetString());
+    }
+
+    [Fact]
+    public async Task History_returns_recent_sessions_newest_first()
+    {
+        var now = DateTimeOffset.UtcNow;
+        await File.WriteAllTextAsync("history.json", JsonSerializer.Serialize(new[]
+        {
+            new { Gamertag = "KidPlaying", Game = "Too Old", DeviceType = "Scarlett", Start = now.AddDays(-9), End = now.AddDays(-9).AddHours(1) },
+            new { Gamertag = "KidPlaying", Game = "Yesterday", DeviceType = "Scarlett", Start = now.AddDays(-1), End = now.AddDays(-1).AddHours(2) },
+            new { Gamertag = "KidPlaying", Game = "Right Now", DeviceType = "Scarlett", Start = now.AddMinutes(-20), End = now.AddSeconds(-30) }
+        }));
+
+        var (status, body) = await GetAsync("/xbox/history?days=7");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var sessions = body.GetProperty("sessions").EnumerateArray().ToList();
+        Assert.Equal(new[] { "Right Now", "Yesterday" }, sessions.Select(s => s.GetProperty("game").GetString()));
+        Assert.Equal(new[] { true, false }, sessions.Select(s => s.GetProperty("ongoing").GetBoolean()));
     }
 
     [Fact]
@@ -141,6 +170,20 @@ public sealed class FamilyStatusTests : IDisposable
         Assert.Equal("Online", body.GetProperty("data").GetProperty("state").GetString());
     }
 
+    [Fact]
+    public async Task The_recorder_saves_what_the_family_is_playing()
+    {
+        await GetAsync("/health");
+        await _app!.Services.GetServices<IHostedService>().OfType<HistoryRecorder>().Single().RecordOnceAsync();
+
+        var (_, body) = await GetAsync("/xbox/history");
+
+        var games = body.GetProperty("sessions").EnumerateArray()
+            .ToDictionary(s => s.GetProperty("gamertag").GetString()!, s => s.GetProperty("game").GetString());
+        Assert.Equal(new Dictionary<string, string?> { ["KidPlaying"] = "Hunting Game", ["ParentTag"] = "Phone Game" }, games);
+        Assert.Contains("Hunting Game", await File.ReadAllTextAsync("history.json"));
+    }
+
     private void SignIn(string username, string gamertag, string xstsToken) => _signedIn[username] = new XboxTokenData
     {
         Username = username,
@@ -216,8 +259,8 @@ public sealed class FamilyStatusTests : IDisposable
                         : Json("""
                             {"familyId":"9","familyUsers":[
                               {"xuid":"1","gamerTag":"ParentTag","role":"Admin","email":"private-1@example.com","firstName":"private-1"},
-                              {"xuid":"2","gamerTag":"KidPlaying","role":"Child","email":"private-2@example.com","firstName":"private-2"},
                               {"xuid":"3","gamerTag":"KidOffline","role":"Child","email":"private-3@example.com","firstName":"private-3"},
+                              {"xuid":"2","gamerTag":"KidPlaying","role":"Child","email":"private-2@example.com","firstName":"private-2"},
                               {"xuid":null,"gamerTag":null,"role":"Child","email":"private-4@example.com","firstName":"private-4"}]}
                             """);
 

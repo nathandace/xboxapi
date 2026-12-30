@@ -174,30 +174,56 @@ public class XboxApiService : IXboxApiService
     public async Task<FamilyStatusResponse> GetFamilyStatusAsync()
     {
         var household = await GetHouseholdAsync();
+        var members = await Task.WhenAll(household.Players.Select(async player =>
+        {
+            var active = FindActiveTitle(player.Presence, XboxDeviceTypes.Contains)
+                ?? FindActiveTitle(player.Presence, _ => true);
+
+            return new FamilyMemberStatus
+            {
+                Gamertag = player.Gamertag,
+                Role = player.Role,
+                State = player.Presence.State,
+                Game = active?.Title.Name,
+                CoverArtUrl = active == null ? null : await GetCoverArtAsync(active.Value.Title.Name),
+                DeviceType = active?.Device.Type ?? player.Presence.Devices.FirstOrDefault()?.Type ?? player.Presence.LastSeen?.DeviceType,
+                RichPresence = active?.Title.Activity?.RichPresence,
+                // Xbox sends UTC without saying so
+                LastSeen = player.Presence.LastSeen is { } seen ? DateTime.SpecifyKind(seen.Timestamp, DateTimeKind.Utc) : null
+            };
+        }));
 
         return new FamilyStatusResponse
         {
             Success = household.Error == null,
             Error = household.Error,
-            Timestamp = DateTime.UtcNow,
-            Members = household.Players.Select(player =>
-            {
-                var active = FindActiveTitle(player.Presence, XboxDeviceTypes.Contains)
-                    ?? FindActiveTitle(player.Presence, _ => true);
-
-                return new FamilyMemberStatus
-                {
-                    Gamertag = player.Gamertag,
-                    Role = player.Role,
-                    State = player.Presence.State,
-                    Game = active?.Title.Name,
-                    DeviceType = active?.Device.Type ?? player.Presence.Devices.FirstOrDefault()?.Type ?? player.Presence.LastSeen?.DeviceType,
-                    RichPresence = active?.Title.Activity?.RichPresence,
-                    // Xbox sends UTC without saying so
-                    LastSeen = player.Presence.LastSeen is { } seen ? DateTime.SpecifyKind(seen.Timestamp, DateTimeKind.Utc) : null
-                };
-            }).ToList()
+            Timestamp = household.ReadAt,
+            Members = members
+                .OrderByDescending(member => member.Game != null)
+                .ThenByDescending(member => member.State != "Offline")
+                .ThenByDescending(member => member.LastSeen)
+                .ToList()
         };
+    }
+
+    /// <summary>
+    /// Looks up a game's cover art, remembering the answer because the page and Home Assistant ask every minute
+    /// </summary>
+    /// <param name="gameName">Name of the game</param>
+    /// <returns>Cover art URL, or null if there is none or cover art is off</returns>
+    private async Task<string?> GetCoverArtAsync(string gameName)
+    {
+        if (!(await _configService.GetConfigAsync()).EnableCoverArt)
+        {
+            return null;
+        }
+
+        return await _cache.GetOrCreateAsync($"cover_art_{gameName}", async entry =>
+        {
+            var url = await _configService.GetGameCoverArtAsync(gameName);
+            entry.AbsoluteExpirationRelativeToNow = url == null ? TimeSpan.FromHours(1) : TimeSpan.FromDays(1);
+            return url;
+        });
     }
 
     /// <summary>
@@ -257,13 +283,14 @@ public class XboxApiService : IXboxApiService
             response.Users = activeUsers.Select(u => new UserInGame
             {
                 Username = u!.Username,
-                Gamertag = u.Gamertag
+                Gamertag = u.Gamertag,
+                Game = u.GameName
             }).ToList();
 
             // Get cover art if enabled
             try
             {
-                var coverArtUrl = await _configService.GetGameCoverArtAsync(response.ActiveGame.Name);
+                var coverArtUrl = await GetCoverArtAsync(response.ActiveGame.Name);
                 if (!string.IsNullOrEmpty(coverArtUrl))
                 {
                     response.ActiveGame.CoverArtUrl = coverArtUrl;
@@ -303,7 +330,7 @@ public class XboxApiService : IXboxApiService
         return household.Players
             .Select(FindActiveGame)
             .Where(game => game?.GameId == gameId)
-            .Select(game => new UserInGame { Username = game!.Username, Gamertag = game.Gamertag })
+            .Select(game => new UserInGame { Username = game!.Username, Gamertag = game.Gamertag, Game = game.GameName })
             .ToList();
     }
 
@@ -342,7 +369,7 @@ public class XboxApiService : IXboxApiService
             : families.Any(players => players == null) ? "Could not read the family group"
             : null;
 
-        var household = new Household(everyone, error);
+        var household = new Household(everyone, error, DateTime.UtcNow);
         _cache.Set(cacheKey, household, TimeSpan.FromSeconds(CacheExpirationSeconds));
         return household;
     }
@@ -559,7 +586,7 @@ public class XboxApiService : IXboxApiService
 
     private record Player(string Username, string Gamertag, string? Role, XboxPresence Presence);
 
-    private record Household(List<Player> Players, string? Error);
+    private record Household(List<Player> Players, string? Error, DateTime ReadAt);
 
     private class SafeResult
     {

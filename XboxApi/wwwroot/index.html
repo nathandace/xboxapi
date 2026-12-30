@@ -4,547 +4,85 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Xbox API Manager (.NET)</title>
-    <link rel="stylesheet" href="styles.css">
+    <meta name="color-scheme" content="light dark">
+    <title>Xbox Family</title>
+    <link rel="stylesheet" href="styles.css?v=2">
 </head>
 
 <body>
-    <div class="container">
-        <div class="header">
-            <h1>🎮 Xbox API Manager</h1>
-            <p>Manage Xbox Live authentication and monitor gaming activity</p>
-        </div>
-
-        <div id="xboxStatus" class="card xbox-status-card" style="display: none;">
-            <h2>🎮 Current Xbox Status</h2>
-            <div id="xboxStatusContent"></div>
-        </div>
-
-        <div id="familyCard" class="card" style="display: none; margin-bottom: 20px;">
-            <h2>👨‍👩‍👧‍👦 Family</h2>
-            <div id="familyList" class="user-list"></div>
-        </div>
-
-        <div class="main-content">
-            <div class="left-column">
-                <div class="card">
-                    <h2>👤 Add New User</h2>
-                    <div class="add-user-form">
-                        <div class="form-group">
-                            <label for="username">Microsoft Email:</label>
-                            <input type="email" id="username" placeholder="user@outlook.com or user@gmail.com" required>
-                        </div>
-                        <button class="btn btn-primary" onclick="addUser()">🔑 Add User</button>
-                    </div>
-                    <div id="addUserMessage"></div>
-                </div>
-
-                <div class="card">
-                    <h2>⚙️ Cover Art Settings</h2>
-                    <div class="config-section">
-                        <div class="form-group">
-                            <label for="giantBombApiKey">Giant Bomb API Key (optional):</label>
-                            <input type="text" id="giantBombApiKey" placeholder="Enter API key for game cover art">
-                            <small>Get your free API key from <a href="https://www.giantbomb.com/api/" target="_blank">Giant Bomb API</a></small>
-                        </div>
-                        <div class="form-group">
-                            <button class="btn btn-primary" onclick="saveConfig()" style="margin-bottom: 10px;">💾 Save Settings</button>
-                            <span id="coverArtStatus" class="status-text"></span>
-                        </div>
-                    </div>
-                    <div id="configMessage"></div>
-                </div>
+    <main>
+        <header>
+            <div aria-live="polite">
+                <h1 id="summary">Checking Xbox…</h1>
             </div>
-
-            <div class="right-column">
-                <div class="card">
-                    <h2>👥 Authenticated Users</h2>
-                    <div id="userList" class="user-list">
-                        <div class="loading">Loading users...</div>
-                    </div>
-                    <div class="card-footer">
-                        <button class="btn btn-secondary" onclick="loadUsers()">🔄 Refresh Users</button>
-                        <button class="btn btn-secondary" onclick="loadXboxStatus()">🎮 Refresh Xbox Status</button>
-                    </div>
-                </div>
+            <div class="updated">
+                <span id="updated"></span>
+                <button type="button" id="checkNow" class="link">Check now</button>
             </div>
-        </div>
-        
-        <div class="footer">
-            <p>
-                <a href="https://github.com/nathandace/xboxapi" target="_blank">
-                    <svg class="github-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-                        <path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path>
-                    </svg>
-                    Xbox API on GitHub
-                </a>
-            </p>
-        </div>
-    </div>
+        </header>
 
-    <script>
-        let users = [];
-        let xboxStatus = null;
-        let currentSignIn = null; // Flow id of the sign-in being polled
+        <div id="alerts" role="status"></div>
 
-        // Load users and Xbox status on page load
-        document.addEventListener('DOMContentLoaded', function () {
-            loadUsers();
-            loadXboxStatus();
-            loadConfig();
-            
-        });
+        <section id="welcome" class="panel" hidden>
+            <h2>See what your family is playing</h2>
+            <p>Sign in once with a parent's Microsoft account. Everyone in your Xbox family group then shows up here, and nobody else needs to sign in.</p>
+            <button type="button" class="primary" data-sign-in>Sign in with Microsoft</button>
+        </section>
 
-        async function loadUsers() {
-            try {
-                const response = await fetch('/api/users');
-                users = await response.json();
-                renderUsers();
-            } catch (error) {
-                console.error('Error loading users:', error);
-                document.getElementById('userList').innerHTML = '<div class="error">Error loading users</div>';
-            }
-        }
+        <section id="signIn" class="panel" aria-live="polite" hidden>
+            <h2>Finish signing in with Microsoft</h2>
+            <p>Use the <strong>parent's</strong> account in the window that opened. If it asks for a code, enter:</p>
+            <p id="signInCode" class="code"></p>
+            <p>No window? <a id="signInLink" target="_blank" rel="noopener">Open the sign-in page</a>. You can also use another device.</p>
+            <p class="quiet">Microsoft may pick whichever account this browser already uses. This page updates when you finish.</p>
+            <button type="button" id="cancelSignIn">Cancel</button>
+        </section>
 
-        async function loadFamily() {
-            const listElement = document.getElementById('familyList');
-            try {
-                const response = await fetch('/xbox/family');
-                const family = await response.json();
-                const rows = family.members.map(renderFamilyMember);
+        <section id="family" class="panel" aria-label="Family" hidden>
+            <ul id="familyList" class="rows"></ul>
+        </section>
 
-                if (!family.success) {
-                    const box = document.createElement('div');
-                    box.className = 'error';
-                    box.textContent = `${family.error}. Some people may be missing.`;
-                    rows.unshift(box);
-                }
+        <section id="history" class="panel" hidden>
+            <div class="section-head">
+                <h2>Play history</h2>
+                <label>Show
+                    <select id="historyDays">
+                        <option value="7">last 7 days</option>
+                        <option value="30">last 30 days</option>
+                        <option value="90">last 90 days</option>
+                    </select>
+                </label>
+            </div>
+            <div id="historyPeople" class="chips" role="group" aria-label="Whose history to show"></div>
+            <div id="historyDaysList"></div>
+        </section>
 
-                listElement.replaceChildren(...rows);
-                document.getElementById('familyCard').style.display = rows.length ? 'block' : 'none';
-            } catch (error) {
-                console.error('Error loading family:', error);
-                listElement.innerHTML = '<div class="error">Error loading family</div>';
-                document.getElementById('familyCard').style.display = 'block';
-            }
-        }
+        <details id="settings" class="panel">
+            <summary>Settings</summary>
 
-        function renderFamilyMember(member) {
-            const device = member.deviceType ? formatDeviceType(member.deviceType) : null;
-            const online = member.state !== 'Offline';
-            let activity;
-            if (member.game) {
-                activity = `🎮 ${member.game} on ${device}`;
-            } else if (online) {
-                activity = device ? `Online on ${device}, not in a game` : 'Online, not in a game';
-            } else if (member.lastSeen) {
-                activity = `Offline, last seen ${new Date(member.lastSeen).toLocaleString()}${device ? ` on ${device}` : ''}`;
-            } else {
-                activity = 'Offline, or hidden by their privacy settings';
-            }
+            <h3>Accounts</h3>
+            <p class="quiet">One parent account covers the whole family group. Add another only for someone outside it.</p>
+            <ul id="accountList" class="rows"></ul>
+            <button type="button" data-sign-in>Add an account</button>
 
-            const row = document.createElement('div');
-            row.className = `user-item ${member.game ? 'user-active' : ''}`;
-            row.innerHTML = '<div class="user-info"><div class="user-email"></div><div class="user-gamertag"></div></div><div class="user-status"><div class="status-indicator"></div></div>';
-            row.querySelector('.user-email').textContent = member.gamertag;
-            row.querySelector('.user-gamertag').textContent = activity;
-            row.querySelector('.status-indicator').classList.add(online ? 'status-authenticated' : 'status-offline');
-            return row;
-        }
-
-        async function loadXboxStatus() {
-            loadFamily();
-            try {
-                const response = await fetch('/xbox/status');
-                xboxStatus = await response.json();
-                renderXboxStatus();
-            } catch (error) {
-                console.error('Error loading Xbox status:', error);
-                const statusElement = document.getElementById('xboxStatus');
-                statusElement.style.display = 'block';
-                document.getElementById('xboxStatusContent').innerHTML = '<div class="error">Error loading Xbox status</div>';
-            }
-        }
-
-        function renderUsers() {
-            const userListElement = document.getElementById('userList');
-
-            if (users.length === 0) {
-                userListElement.innerHTML = '<div class="loading">No users authenticated yet</div>';
-                return;
-            }
-
-            userListElement.innerHTML = users.map(user => {
-                const tokenInfo = getTokenAgeInfo(user);
-
-                // Check if this user is currently active (in the Xbox status)
-                const isActive = xboxStatus && xboxStatus.users &&
-                    xboxStatus.users.some(activeUser => activeUser.username === user.username);
-
-                return `
-                <div class="user-item ${isActive ? 'user-active' : ''}">
-                    <div class="user-info">
-                        <div class="user-email">${user.username}</div>
-                        <div class="user-gamertag">${user.gamertag || user.username}</div>
-                        ${isActive ? '<div class="user-activity">🎮 Currently Playing</div>' : ''}
-                        <div class="user-token-age" style="font-size: 0.8rem; color: ${tokenInfo.color};">
-                            ${tokenInfo.text}
-                        </div>
-                    </div>
-                    <div class="user-status">
-                        <div class="status-indicator ${getStatusClass(user.status)}"></div>
-                    </div>
-                    <div class="user-actions">
-                        <button class="btn btn-success" onclick="refreshUser('${user.username}')">Refresh</button>
-                        <button class="btn btn-danger" onclick="removeUser('${user.username}')">Remove</button>
-                        ${tokenInfo.needsReauth ? `<button class="btn" style="background: #ffc107; color: #000; margin-left: 5px;" onclick="reAuthenticateUser('${user.username}')">Re-auth</button>` : ''}
-                    </div>
+            <h3>Cover art</h3>
+            <form id="coverArtForm">
+                <label for="giantBombApiKey">Giant Bomb API key</label>
+                <div class="field">
+                    <input type="text" id="giantBombApiKey" autocomplete="off" spellcheck="false">
+                    <button type="submit">Save</button>
                 </div>
-            `;
-            }).join('');
-        }
+                <p id="coverArtStatus" class="quiet" role="status"></p>
+                <p class="quiet">Optional. Get a free key from <a href="https://www.giantbomb.com/api/" target="_blank" rel="noopener">Giant Bomb</a> to show game covers here and in Home Assistant.</p>
+            </form>
+        </details>
 
-        function getTokenAgeInfo(user) {
-            if (!user.tokenExpiry) {
-                return { text: 'Token info unavailable', color: '#666', needsReauth: false };
-            }
+        <footer>
+            <a href="https://github.com/nathandace/xboxapi" target="_blank" rel="noopener">Xbox API on GitHub</a>
+        </footer>
+    </main>
 
-            const tokenDate = new Date(user.tokenExpiry);
-            const now = new Date();
-            const estimatedAuthAge = user.tokenAge || 0;
-            const daysRemaining = user.estimatedRefreshDaysLeft || 0;
-
-            if (daysRemaining <= 0) {
-                return {
-                    text: 'Token expired - needs re-auth',
-                    color: '#dc3545',
-                    needsReauth: true
-                };
-            } else if (daysRemaining <= 7) {
-                return {
-                    text: `⚠️ ${daysRemaining} days remaining`,
-                    color: '#ffc107',
-                    needsReauth: true
-                };
-            } else if (daysRemaining <= 14) {
-                return {
-                    text: `${daysRemaining} days remaining`,
-                    color: '#fd7e14',
-                    needsReauth: false
-                };
-            } else {
-                return {
-                    text: `${daysRemaining} days remaining`,
-                    color: '#28a745',
-                    needsReauth: false
-                };
-            }
-        }
-
-        async function reAuthenticateUser(username) {
-            document.getElementById('username').value = username;
-            
-            try {
-                await fetch(`/api/users/${encodeURIComponent(username)}`, {
-                    method: 'DELETE'
-                });
-                loadUsers();
-            } catch (error) {
-                console.error('Error removing user:', error);
-            }
-
-            setTimeout(() => addUser(), 500);
-        }
-
-        function renderXboxStatus() {
-            const statusElement = document.getElementById('xboxStatus');
-            const contentElement = document.getElementById('xboxStatusContent');
-
-            if (!xboxStatus || !xboxStatus.success) {
-                statusElement.style.display = 'none';
-                return;
-            }
-
-            statusElement.style.display = 'block';
-
-            const game = xboxStatus.activeGame;
-            const users = xboxStatus.users || [];
-
-            let content = '';
-
-            if (game && game.id !== 'none' && game.name !== 'No Game') {
-                console.log('Game data:', game);
-                console.log('Cover art URL:', game.coverArtUrl);
-                content += `
-                    <div class="game-info-expanded">
-                        <div class="cover-art-container">
-                            ${game.coverArtUrl ? 
-                                `<img src="${game.coverArtUrl}" alt="${game.name}" class="game-cover-large">` : 
-                                '<div class="no-cover-placeholder">🎮</div>'}
-                        </div>
-                        <div class="game-details-expanded">
-                            <h3 class="game-title">${game.name}</h3>
-                            <div class="game-metadata">
-                                <div class="metadata-item">
-                                    <span class="metadata-label">Game ID:</span>
-                                    <span class="metadata-value">${game.id}</span>
-                                </div>
-                                <div class="metadata-item">
-                                    <span class="metadata-label">Status:</span>
-                                    <span class="metadata-value status-active">🟢 Currently Playing</span>
-                                </div>
-                                ${game.deviceType ? `
-                                <div class="metadata-item">
-                                    <span class="metadata-label">Console:</span>
-                                    <span class="metadata-value">${formatDeviceType(game.deviceType)}</span>
-                                </div>
-                                ` : ''}
-                                ${game.richPresence ? `
-                                <div class="metadata-item">
-                                    <span class="metadata-label">Activity:</span>
-                                    <span class="metadata-value">${game.richPresence}</span>
-                                </div>
-                                ` : ''}
-                            </div>
-                            <div class="active-players-section">
-                                <h4>Active Players</h4>
-                                <div class="players-grid">
-                                    ${users.map(user => `
-                                        <div class="player-card">
-                                            <div class="player-icon">👤</div>
-                                            <div class="player-info">
-                                                <div class="player-gamertag">${user.gamertag}</div>
-                                                <div class="player-username">${user.username}</div>
-                                            </div>
-                                        </div>
-                                    `).join('')}
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                `;
-            } else {
-                content = `
-                    <div class="no-activity">
-                        <p>🏠 No active game detected</p>
-                        <p>Xbox console may be on the home screen or turned off</p>
-                    </div>
-                `;
-            }
-
-            contentElement.innerHTML = content;
-        }
-
-        function getStatusClass(status) {
-            switch (status) {
-                case 'authenticated': return 'status-authenticated';
-                case 'expired': return 'status-expired';
-                default: return 'status-error';
-            }
-        }
-
-        function formatDeviceType(deviceType) {
-            const deviceNames = {
-                'Scarlett': 'Xbox Series X/S',
-                'XboxOne': 'Xbox One',
-                'XboxSeriesX': 'Xbox Series X',
-                'XboxSeriesS': 'Xbox Series S',
-                'Xbox360': 'Xbox 360'
-            };
-            return deviceNames[deviceType] || deviceType;
-        }
-
-        function showAuthError(message) {
-            const box = document.createElement('div');
-            box.className = 'error';
-            box.textContent = message;
-            document.getElementById('addUserMessage').replaceChildren(box);
-        }
-
-        async function addUser() {
-            const username = document.getElementById('username').value.trim();
-            const messageElement = document.getElementById('addUserMessage');
-
-            if (!username) {
-                messageElement.innerHTML = '<div class="error">Please enter your Microsoft email address</div>';
-                return;
-            }
-
-            try {
-                currentSignIn = null;
-                messageElement.innerHTML = '<div class="loading">Starting sign-in...</div>';
-
-                const response = await fetch(`/auth/device?username=${encodeURIComponent(username)}`, { method: 'POST' });
-                const data = await response.json();
-
-                if (!data.success) {
-                    showAuthError(`Error: ${data.error}`);
-                    return;
-                }
-
-                const signIn = data.data;
-                const link = `${signIn.verificationUri}?otc=${encodeURIComponent(signIn.userCode)}`;
-                currentSignIn = signIn.flowId;
-
-                messageElement.innerHTML = `
-                    <div class="success">
-                        <p>Sign in as <strong id="signInUser"></strong> in the Microsoft window. If it asks for a code, enter:</p>
-                        <p id="signInCode" style="font-size: 1.8rem; font-family: monospace; letter-spacing: 3px; margin: 10px 0;"></p>
-                        <p>No window? <a id="signInLink" target="_blank" rel="noopener">Open the Microsoft sign-in page</a>. Any device works.</p>
-                        <p>⏳ This page updates by itself when you finish.</p>
-                    </div>
-                `;
-                document.getElementById('signInUser').textContent = username;
-                document.getElementById('signInCode').textContent = signIn.userCode;
-                document.getElementById('signInLink').href = link;
-
-                window.open(link, 'xboxauth', 'width=500,height=600,scrollbars=yes,resizable=yes');
-                await waitForSignIn(signIn);
-            } catch (error) {
-                currentSignIn = null;
-                showAuthError(`Error: ${error.message}`);
-            }
-        }
-
-        async function waitForSignIn(signIn) {
-            const messageElement = document.getElementById('addUserMessage');
-
-            while (true) {
-                await new Promise(resolve => setTimeout(resolve, signIn.interval * 1000));
-
-                // Starting another sign-in replaces this one
-                if (currentSignIn !== signIn.flowId) return;
-
-                const response = await fetch(`/auth/device/poll?flowId=${encodeURIComponent(signIn.flowId)}`, { method: 'POST' });
-                const data = await response.json();
-                if (currentSignIn !== signIn.flowId) return;
-
-                if (!data.success) {
-                    currentSignIn = null;
-                    showAuthError(`Authentication failed: ${data.error}`);
-                    return;
-                }
-
-                if (data.data.status === 'complete') {
-                    currentSignIn = null;
-                    const box = document.createElement('div');
-                    box.className = 'success';
-                    box.textContent = `✅ Signed in ${data.data.username} (gamertag: ${data.data.gamertag})`;
-                    messageElement.replaceChildren(box);
-                    document.getElementById('username').value = '';
-                    loadUsers();
-                    loadXboxStatus();
-                    return;
-                }
-            }
-        }
-
-        async function removeUser(username) {
-            if (!confirm(`Are you sure you want to remove ${username}?`)) {
-                return;
-            }
-
-            try {
-                const response = await fetch(`/api/users/${encodeURIComponent(username)}`, {
-                    method: 'DELETE'
-                });
-
-                if (response.ok) {
-                    loadUsers();
-                    loadXboxStatus();
-                } else {
-                    alert('Error removing user');
-                }
-            } catch (error) {
-                alert('Error removing user');
-            }
-        }
-
-        async function refreshUser(username) {
-            try {
-                const response = await fetch(`/auth/refresh?username=${encodeURIComponent(username)}`, {
-                    method: 'POST'
-                });
-
-                if (response.ok) {
-                    loadUsers();
-                    loadXboxStatus();
-                } else {
-                    alert('Error refreshing user tokens');
-                }
-            } catch (error) {
-                alert('Error refreshing user tokens');
-            }
-        }
-
-        async function loadConfig() {
-            try {
-                const response = await fetch('/api/config');
-                const data = await response.json();
-                
-                if (data.success && data.data) {
-                    const apiKey = data.data.giantBombApiKey || '';
-                    document.getElementById('giantBombApiKey').value = apiKey;
-                    
-                    const statusElement = document.getElementById('coverArtStatus');
-                    if (data.data.enableCoverArt) {
-                        statusElement.textContent = '✅ Cover art enabled';
-                        statusElement.style.color = '#28a745';
-                    } else {
-                        statusElement.textContent = '❌ Cover art disabled';
-                        statusElement.style.color = '#6c757d';
-                    }
-                }
-            } catch (error) {
-                console.error('Error loading config:', error);
-            }
-        }
-
-        async function saveConfig() {
-            try {
-                const apiKey = document.getElementById('giantBombApiKey').value.trim();
-                const messageElement = document.getElementById('configMessage');
-                
-                messageElement.innerHTML = '<div class="loading">Saving configuration...</div>';
-                
-                const response = await fetch('/api/config', {
-                    method: 'PUT',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        giantBombApiKey: apiKey || null
-                    })
-                });
-                
-                const data = await response.json();
-                
-                if (data.success) {
-                    messageElement.innerHTML = '<div class="success">✅ Configuration saved successfully!</div>';
-                    
-                    // Update status
-                    const statusElement = document.getElementById('coverArtStatus');
-                    if (data.data.enableCoverArt) {
-                        statusElement.textContent = '✅ Cover art enabled';
-                        statusElement.style.color = '#28a745';
-                    } else {
-                        statusElement.textContent = '❌ Cover art disabled';
-                        statusElement.style.color = '#6c757d';
-                    }
-                    
-                    setTimeout(() => {
-                        messageElement.innerHTML = '';
-                    }, 3000);
-                } else {
-                    messageElement.innerHTML = `<div class="error">❌ Error: ${data.error}</div>`;
-                }
-            } catch (error) {
-                console.error('Error saving config:', error);
-                document.getElementById('configMessage').innerHTML = '<div class="error">❌ Error saving configuration</div>';
-            }
-        }
-    </script>
-
+    <script src="app.js?v=2"></script>
 </body>
 
 </html>

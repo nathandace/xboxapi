@@ -190,6 +190,7 @@ public class UserInGame
 {
     public string Username { get; set; } = string.Empty;
     public string Gamertag { get; set; } = string.Empty;
+    public string Game { get; set; } = string.Empty;
 }
 
 public class FamilyStatusResponse
@@ -206,9 +207,36 @@ public class FamilyMemberStatus
     public string? Role { get; set; }
     public string State { get; set; } = string.Empty;
     public string? Game { get; set; }
+    public string? CoverArtUrl { get; set; }
     public string? DeviceType { get; set; }
     public string? RichPresence { get; set; }
     public DateTime? LastSeen { get; set; }
+}
+
+/// <summary>
+/// One stretch of time someone spent in one game, accurate to about a minute
+/// </summary>
+public class PlaySession
+{
+    public string Gamertag { get; set; } = string.Empty;
+    public string Game { get; set; } = string.Empty;
+    public string? DeviceType { get; set; }
+    public DateTimeOffset Start { get; set; }
+    public DateTimeOffset End { get; set; }
+
+    /// <summary>
+    /// Whether the game was still being played at the last check or two
+    /// </summary>
+    public bool Ongoing => DateTimeOffset.UtcNow - End < TimeSpan.FromMinutes(3);
+
+    public PlaySession Copy() => (PlaySession)MemberwiseClone();
+}
+
+public class HistoryResponse
+{
+    public bool Success { get; set; } = true;
+    public List<PlaySession> Sessions { get; set; } = new();
+    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
 }
 
 public class UserStatusResponse
@@ -238,6 +266,7 @@ public class AuthenticatedUser
     public string Username { get; set; } = string.Empty;
     public string Gamertag { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
+    public bool NeedsSignIn { get; set; }
     public DateTime? TokenExpiry { get; set; }
     public int TokenAge { get; set; }
     public int EstimatedRefreshDaysLeft { get; set; }

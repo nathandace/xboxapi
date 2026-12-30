@@ -39,7 +39,12 @@ rest:
         value_template: >
           {% if value_json is defined and value_json.success %}
             {% if value_json.users and value_json.users | length > 0 %}
-              {{ value_json.users | map(attribute='gamertag') | join(', ') }}
+              {# Name the games only when they differ, because the game sensor shows just the first #}
+              {% if value_json.users | map(attribute='game', default='') | unique | list | count > 1 %}
+                {% for u in value_json.users %}{{ u.gamertag }} ({{ u.game }}){{ '' if loop.last else ', ' }}{% endfor %}
+              {% else %}
+                {{ value_json.users | map(attribute='gamertag') | join(', ') }}
+              {% endif %}
             {% else %}
               No players
             {% endif %}
@@ -136,7 +141,7 @@ rest:
 # Uncomment and customize these if you want per-user monitoring
 # Replace 'username@example.com' with actual usernames from your tokens.json
 #
-#  - resource: "http://localhost:5000/xbox/user/username@example.com/status"
+#  - resource: "http://localhost:5000/xbox/status/username@example.com"
 #    scan_interval: 120
 #    method: GET
 #    timeout: 30

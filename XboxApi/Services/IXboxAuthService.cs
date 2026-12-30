@@ -10,9 +10,9 @@ public interface IXboxAuthService
     /// <summary>
     /// Starts a device code sign-in, which the user finishes on Microsoft's site
     /// </summary>
-    /// <param name="username">The username to authenticate</param>
+    /// <param name="username">The name to save the account under. By default, the one it already has, or its gamertag</param>
     /// <returns>The code to enter and the page to enter it on</returns>
-    Task<DeviceSignIn> StartDeviceSignInAsync(string username);
+    Task<DeviceSignIn> StartDeviceSignInAsync(string? username);
     
     /// <summary>
     /// Checks a device code sign-in once, and stores the user's tokens if it is finished
@@ -29,6 +29,12 @@ public interface IXboxAuthService
     /// <param name="rejectedXstsToken">A token Xbox Live has refused, which is replaced even if it has not expired</param>
     /// <returns>Refreshed Xbox token data</returns>
     Task<XboxTokenData> RefreshTokensAsync(string username, string? rejectedXstsToken = null);
+    
+    /// <summary>
+    /// Whether Microsoft has refused to renew this user's sign-in, so only signing in again will help
+    /// </summary>
+    /// <param name="username">The username to check</param>
+    bool NeedsSignIn(string username);
     
     /// <summary>
     /// Retrieves stored tokens for a user

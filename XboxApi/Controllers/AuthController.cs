@@ -25,26 +25,17 @@ public class AuthController : ControllerBase
     /// <summary>
     /// Start signing a user in with a code they enter on Microsoft's site
     /// </summary>
-    /// <param name="username">The username to authenticate</param>
+    /// <param name="username">The name to save the account under. By default, the one it already has, or its gamertag</param>
     /// <returns>The code, the page to enter it on, and the flow id to poll with</returns>
     [HttpPost("device")]
-    public async Task<ActionResult<ApiResponse<DeviceSignIn>>> StartDeviceSignIn([FromQuery] string username)
+    public async Task<ActionResult<ApiResponse<DeviceSignIn>>> StartDeviceSignIn([FromQuery] string? username = null)
     {
-        if (string.IsNullOrWhiteSpace(username))
-        {
-            return BadRequest(new ApiResponse<DeviceSignIn>
-            {
-                Success = false,
-                Error = "Username is required"
-            });
-        }
-
         try
         {
             return Ok(new ApiResponse<DeviceSignIn>
             {
                 Success = true,
-                Data = await _authService.StartDeviceSignInAsync(username)
+                Data = await _authService.StartDeviceSignInAsync(string.IsNullOrWhiteSpace(username) ? null : username)
             });
         }
         catch (Exception ex)

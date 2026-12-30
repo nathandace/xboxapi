@@ -52,6 +52,7 @@ public class UsersController : ControllerBase
                             Username = username,
                             Gamertag = gamertag,
                             Status = tokens.IsExpired ? "expired" : "authenticated",
+                            NeedsSignIn = _authService.NeedsSignIn(username),
                             TokenExpiry = DateTimeOffset.FromUnixTimeMilliseconds(tokens.ExpiresAt).DateTime,
                             TokenAge = tokenAge,
                             EstimatedRefreshDaysLeft = Math.Max(0, 90 - tokenAge),

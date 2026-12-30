@@ -58,7 +58,7 @@ public class DeviceSignIn
 /// </summary>
 public class PendingDeviceSignIn
 {
-    public string Username { get; init; } = string.Empty;
+    public string? Username { get; init; }
     public string DeviceCode { get; init; } = string.Empty;
     public DateTimeOffset ExpiresAt { get; init; }
 

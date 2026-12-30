@@ -136,6 +136,52 @@ public sealed class DeviceSignInTests : IDisposable
         Assert.InRange(expiry - DateTimeOffset.UtcNow, TimeSpan.FromHours(15.9), TimeSpan.FromHours(16.1));
     }
 
+    [Fact]
+    public async Task Without_a_username_the_account_is_saved_under_its_gamertag()
+    {
+        await SignInAsync("/auth/device");
+
+        var account = Assert.Single(await AccountsAsync());
+        Assert.Equal("TestGamer", account.GetProperty("username").GetString());
+        Assert.False(account.GetProperty("needsSignIn").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Signing_in_again_updates_the_saved_account_instead_of_adding_another()
+    {
+        await SignInAsync($"/auth/device?username={User}");
+        await SignInAsync("/auth/device");
+
+        var account = Assert.Single(await AccountsAsync());
+        Assert.Equal(User, account.GetProperty("username").GetString());
+    }
+
+    [Fact]
+    public async Task An_account_microsoft_refuses_to_refresh_needs_sign_in_until_it_gets_one()
+    {
+        _microsoft.ExpiresIn = 60;
+        await SignInAsync("/auth/device");
+        _microsoft.PollError = "invalid_grant";
+        await PostAsync("/auth/refresh?username=TestGamer");
+
+        Assert.True(Assert.Single(await AccountsAsync()).GetProperty("needsSignIn").GetBoolean());
+
+        await SignInAsync("/auth/device");
+        Assert.False(Assert.Single(await AccountsAsync()).GetProperty("needsSignIn").GetBoolean());
+    }
+
+    private async Task SignInAsync(string startUrl)
+    {
+        _microsoft.PollError = null;
+        var (status, body) = await PostAsync(startUrl);
+        Assert.Equal(HttpStatusCode.OK, status);
+        var (pollStatus, _) = await PollAsync(body.GetProperty("data").GetProperty("flowId").GetString()!);
+        Assert.Equal(HttpStatusCode.OK, pollStatus);
+    }
+
+    private async Task<List<JsonElement>> AccountsAsync() =>
+        JsonDocument.Parse(await _client.GetStringAsync("/api/users")).RootElement.EnumerateArray().ToList();
+
     private async Task<string> StartAsync()
     {
         var (status, body) = await PostAsync($"/auth/device?username={User}");

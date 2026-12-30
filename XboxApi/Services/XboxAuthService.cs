@@ -15,6 +15,7 @@ public class XboxAuthService : IXboxAuthService
     private readonly ConcurrentDictionary<string, XboxTokenData> _tokenStorage = new();
     private readonly ConcurrentDictionary<string, PendingDeviceSignIn> _pendingSignIns = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _refreshSemaphores = new();
+    private readonly ConcurrentDictionary<string, bool> _needsSignIn = new();
 
     /// <summary>
     /// Initializes a new instance of the XboxAuthService class
@@ -31,9 +32,9 @@ public class XboxAuthService : IXboxAuthService
     /// <summary>
     /// Starts a device code sign-in, which the user finishes on Microsoft's site
     /// </summary>
-    /// <param name="username">The username to authenticate</param>
+    /// <param name="username">The name to save the account under. By default, the one it already has, or its gamertag</param>
     /// <returns>The code to enter and the page to enter it on</returns>
-    public async Task<DeviceSignIn> StartDeviceSignInAsync(string username)
+    public async Task<DeviceSignIn> StartDeviceSignInAsync(string? username)
     {
         foreach (var expired in _pendingSignIns.Where(kvp => kvp.Value.IsExpired))
         {
@@ -95,14 +96,17 @@ public class XboxAuthService : IXboxAuthService
 
         // The device code works only once, so this sign-in is over whatever happens next
         _pendingSignIns.TryRemove(flowId, out _);
-        var username = pending.Username;
-
         // Get Xbox Live tokens
         var xblToken = await GetXboxLiveTokenAsync(tokenResponse.AccessToken);
         var xstsToken = await GetXstsTokenAsync(xblToken);
         
         // Get user info and gamertag
         var userInfo = await GetUserInfoAsync(xstsToken.Token, xstsToken.UserHash);
+
+        // Signing in again should update the saved account, not add it twice
+        var username = pending.Username
+            ?? _tokenStorage.Values.FirstOrDefault(saved => saved.Gamertag == userInfo.Gamertag)?.Username
+            ?? userInfo.Gamertag;
 
         _logger.LogInformation("Successfully authenticated {Username} with gamertag {Gamertag}", username, userInfo.Gamertag);
 
@@ -122,6 +126,7 @@ public class XboxAuthService : IXboxAuthService
 
 
         _tokenStorage[username] = tokenData;
+        _needsSignIn.TryRemove(username, out _);
         await SaveTokensAsync();
 
 
@@ -154,7 +159,16 @@ public class XboxAuthService : IXboxAuthService
 
 
             _logger.LogInformation("Refreshing tokens for {Username}", username);
-            var tokenResponse = await RefreshMicrosoftTokenAsync(currentTokens.RefreshToken);
+            MicrosoftTokenResponse tokenResponse;
+            try
+            {
+                tokenResponse = await RefreshMicrosoftTokenAsync(currentTokens.RefreshToken);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.BadRequest)
+            {
+                _needsSignIn[username] = true;
+                throw;
+            }
             
             var xblToken = await GetXboxLiveTokenAsync(tokenResponse.AccessToken);
             var xstsToken = await GetXstsTokenAsync(xblToken);
@@ -174,6 +188,7 @@ public class XboxAuthService : IXboxAuthService
             };
 
             _tokenStorage[username] = refreshedTokens;
+            _needsSignIn.TryRemove(username, out _);
             await SaveTokensAsync();
 
             _logger.LogInformation("Successfully refreshed tokens for {Username}", username);
@@ -184,6 +199,12 @@ public class XboxAuthService : IXboxAuthService
             semaphore.Release();
         }
     }
+
+    /// <summary>
+    /// Whether Microsoft has refused to renew this user's sign-in, so only signing in again will help
+    /// </summary>
+    /// <param name="username">The username to check</param>
+    public bool NeedsSignIn(string username) => _needsSignIn.ContainsKey(username);
 
     /// <summary>
     /// Retrieves stored tokens for a user
@@ -204,6 +225,7 @@ public class XboxAuthService : IXboxAuthService
     public async Task<bool> RemoveUserAsync(string username)
     {
         var removed = _tokenStorage.TryRemove(username, out _);
+        _needsSignIn.TryRemove(username, out _);
         if (removed)
         {
             await SaveTokensAsync();
