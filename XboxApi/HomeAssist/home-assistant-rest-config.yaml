@@ -39,7 +39,12 @@ rest:
         value_template: >
           {% if value_json is defined and value_json.success %}
             {% if value_json.users and value_json.users | length > 0 %}
-              {{ value_json.users | map(attribute='gamertag') | join(', ') }}
+              {# Name the games only when they differ, because the game sensor shows just the first #}
+              {% if value_json.users | map(attribute='game', default='') | unique | list | count > 1 %}
+                {% for u in value_json.users %}{{ u.gamertag }} ({{ u.game }}){{ '' if loop.last else ', ' }}{% endfor %}
+              {% else %}
+                {{ value_json.users | map(attribute='gamertag') | join(', ') }}
+              {% endif %}
             {% else %}
               No players
             {% endif %}
@@ -70,6 +75,39 @@ rest:
         json_attributes:
           - "coverArtUrl"
         icon: "mdi:image"
+
+  # Everyone in your Xbox family group, on any device
+  - resource: "http://localhost:5000/xbox/family"
+    scan_interval: 90
+    method: GET
+    timeout: 45
+    headers:
+      Connection: "close"
+    sensor:
+      # State is how many members are in a game; the members attribute has the details
+      - name: "Xbox Family"
+        unique_id: xbox_family
+        value_template: >
+          {% if value_json is defined and value_json.success %}
+            {{ value_json.members | selectattr('game') | list | count }}
+          {% else %}
+            unavailable
+          {% endif %}
+        json_attributes:
+          - "members"
+        icon: "mdi:account-child"
+
+      # One sensor per child: copy this block and change the gamertag, name and unique_id
+      - name: "Xbox Child Example"
+        unique_id: xbox_child_example
+        value_template: >
+          {% if value_json is defined and value_json.success %}
+            {% set m = value_json.members | selectattr('gamertag', 'eq', 'CHILD_GAMERTAG') | first | default(none) %}
+            {{ 'unavailable' if m is none else (m.game or m.state) }}
+          {% else %}
+            unavailable
+          {% endif %}
+        icon: "mdi:gamepad-variant"
 
   # API health monitoring endpoint  
   - resource: "http://localhost:5000/health"
@@ -103,7 +141,7 @@ rest:
 # Uncomment and customize these if you want per-user monitoring
 # Replace 'username@example.com' with actual usernames from your tokens.json
 #
-#  - resource: "http://localhost:5000/xbox/user/username@example.com/status"
+#  - resource: "http://localhost:5000/xbox/status/username@example.com"
 #    scan_interval: 120
 #    method: GET
 #    timeout: 30

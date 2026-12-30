@@ -26,8 +26,9 @@ builder.Services.AddMemoryCache(options =>
 });
 
 builder.Services.AddSingleton<IXboxAuthService, XboxAuthService>();
-builder.Services.AddSingleton<IConfigService, ConfigService>();
 builder.Services.AddScoped<IXboxApiService, XboxApiService>();
+builder.Services.AddSingleton<IHistoryService, HistoryService>();
+builder.Services.AddHostedService<HistoryRecorder>();
 
 builder.Services.AddHttpClient("XboxAuthClient", client =>
 {
@@ -50,12 +51,6 @@ builder.Services.AddHttpClient<IXboxApiService, XboxApiService>(client =>
 })
 .SetHandlerLifetime(TimeSpan.FromMinutes(5))
 .AddStandardResilienceHandler();
-
-builder.Services.AddHttpClient<IConfigService, ConfigService>(client =>
-{
-    client.Timeout = TimeSpan.FromSeconds(10);
-    client.DefaultRequestHeaders.Add("User-Agent", "Xbox-API-NET/1.0");
-});
 
 builder.Services.AddHealthChecks();
 builder.Services.AddCors(options =>

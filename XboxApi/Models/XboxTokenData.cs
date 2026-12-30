@@ -41,22 +41,34 @@ public class XboxTokenData
     public string AuthorizationHeader => $"XBL3.0 x={UserHash};{XstsToken}";
 }
 
-public class StateData
+/// <summary>
+/// What the user needs to finish a device code sign-in
+/// </summary>
+public class DeviceSignIn
 {
-    [JsonPropertyName("username")]
-    public string Username { get; set; } = string.Empty;
+    public string FlowId { get; init; } = string.Empty;
+    public string UserCode { get; init; } = string.Empty;
+    public string VerificationUri { get; init; } = string.Empty;
+    public int Interval { get; init; }
+    public int ExpiresIn { get; init; }
+}
 
-    [JsonPropertyName("timestamp")]
-    public long Timestamp { get; set; }
+/// <summary>
+/// Server-side record of a sign-in that is waiting for the user
+/// </summary>
+public class PendingDeviceSignIn
+{
+    public string? Username { get; init; }
+    public string DeviceCode { get; init; } = string.Empty;
+    public DateTimeOffset ExpiresAt { get; init; }
 
-    public bool IsExpired => DateTimeOffset.FromUnixTimeMilliseconds(Timestamp) <= DateTimeOffset.UtcNow.AddMinutes(-30);
+    public bool IsExpired => ExpiresAt <= DateTimeOffset.UtcNow;
 }
 
 public class XboxApiConfig
 {
     public const string ClientId = "000000004C12AE6F";
-    public const string RedirectUri = "https://login.live.com/oauth20_desktop.srf";
-    public const string Scopes = "XboxLive.signin offline_access";
-    public const string AuthorizeEndpoint = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
-    public const string TokenEndpoint = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+    public const string Scopes = "service::user.auth.xboxlive.com::MBI_SSL";
+    public const string DeviceCodeEndpoint = "https://login.live.com/oauth20_connect.srf";
+    public const string TokenEndpoint = "https://login.live.com/oauth20_token.srf";
 }

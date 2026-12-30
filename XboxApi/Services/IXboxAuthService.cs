@@ -8,26 +8,33 @@ namespace XboxApi.Services;
 public interface IXboxAuthService
 {
     /// <summary>
-    /// Generates an authorization URL for Xbox Live authentication
+    /// Starts a device code sign-in, which the user finishes on Microsoft's site
     /// </summary>
-    /// <param name="username">The username to authenticate</param>
-    /// <returns>Authorization URL for Microsoft OAuth</returns>
-    Task<string> GetAuthorizationUrlAsync(string username);
+    /// <param name="username">The name to save the account under. By default, the one it already has, or its gamertag</param>
+    /// <returns>The code to enter and the page to enter it on</returns>
+    Task<DeviceSignIn> StartDeviceSignInAsync(string? username);
     
     /// <summary>
-    /// Exchanges an authorization code for Xbox Live tokens
+    /// Checks a device code sign-in once, and stores the user's tokens if it is finished
     /// </summary>
-    /// <param name="code">Authorization code from Microsoft OAuth</param>
-    /// <param name="state">State parameter for security validation</param>
-    /// <returns>Xbox token data including access and refresh tokens</returns>
-    Task<XboxTokenData> ExchangeCodeForTokensAsync(string code, string state);
+    /// <param name="flowId">The flow id returned when the sign-in was started</param>
+    /// <returns>Xbox token data once the user has signed in, null while still waiting</returns>
+    /// <exception cref="InvalidOperationException">The sign-in is unknown, expired or was declined</exception>
+    Task<XboxTokenData?> PollDeviceSignInAsync(string flowId);
     
     /// <summary>
     /// Refreshes expired Xbox Live tokens for a user
     /// </summary>
     /// <param name="username">The username to refresh tokens for</param>
+    /// <param name="rejectedXstsToken">A token Xbox Live has refused, which is replaced even if it has not expired</param>
     /// <returns>Refreshed Xbox token data</returns>
-    Task<XboxTokenData> RefreshTokensAsync(string username);
+    Task<XboxTokenData> RefreshTokensAsync(string username, string? rejectedXstsToken = null);
+    
+    /// <summary>
+    /// Whether Microsoft has refused to renew this user's sign-in, so only signing in again will help
+    /// </summary>
+    /// <param name="username">The username to check</param>
+    bool NeedsSignIn(string username);
     
     /// <summary>
     /// Retrieves stored tokens for a user

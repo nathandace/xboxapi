@@ -9,12 +9,14 @@ REST sensor configuration to add to your Home Assistant `configuration.yaml` fil
 - Xbox Active Game
 - Xbox Active Players  
 - Xbox Cover Art
+- Xbox Family, and one sensor per child
 - API Health Status
 
 ### `home-assistant-dashboard-cards.yaml`
 Lovelace dashboard card examples for displaying Xbox gaming data with various layouts:
+- Family card showing what each person is playing
 - Simple status cards
-- Advanced cards with cover art backgrounds
+- Now playing cards with cover art
 - Health monitoring cards
 - Complete gaming dashboards
 
@@ -52,25 +54,52 @@ After configuration, you'll have these sensors:
 | `sensor.xbox_active_game` | Currently playing game name |
 | `sensor.xbox_active_players` | List of active players |
 | `sensor.xbox_cover_art` | Game cover art URL |
-| `sensor.xbox_api_health_net` | API health status |
+| `sensor.xbox_family` | Number of family members in a game, with everyone in the `members` attribute |
+| `sensor.xbox_child_example` | What one child is playing; copy it for each child and set their gamertag |
+| `sensor.xbox_api_health` | API health status |
 
 ## Automation Examples
 
-### Notify when a new game starts
+The game sensor says `No Game` when nobody is playing.
+
+### Notify when someone starts playing
 ```yaml
 automation:
   - alias: "Xbox Game Started"
     trigger:
       platform: state
       entity_id: sensor.xbox_active_game
-      from: "None"
+      from: "No Game"
     condition:
       condition: template
-      value_template: "{{ trigger.to_state.state != 'unavailable' }}"
+      value_template: "{{ trigger.to_state.state not in ['unavailable', 'unknown'] }}"
     action:
       service: notify.mobile_app_your_phone
       data:
-        message: "Xbox game started: {{ states('sensor.xbox_active_game') }}"
+        message: "{{ states('sensor.xbox_active_players') }} started playing {{ trigger.to_state.state }}"
+```
+
+### Notify when a child is playing after bedtime
+Copy the "Xbox Child Example" sensor for each child first. It shows the game, or `Online` or `Offline`.
+```yaml
+automation:
+  - alias: "Xbox After Bedtime"
+    trigger:
+      - platform: state
+        entity_id: sensor.xbox_child_example
+        to: ~
+      - platform: time
+        at: "22:00:00"
+    condition:
+      - condition: time
+        after: "21:59:00"
+        before: "05:00:00"
+      - condition: template
+        value_template: "{{ states('sensor.xbox_child_example') not in ['Online', 'Offline', 'unavailable', 'unknown'] }}"
+    action:
+      service: notify.mobile_app_your_phone
+      data:
+        message: "Still playing {{ states('sensor.xbox_child_example') }} at {{ now().strftime('%I:%M %p') }}"
 ```
 
 ### Log gaming sessions
@@ -80,10 +109,10 @@ automation:
     trigger:
       platform: state
       entity_id: sensor.xbox_active_game
-      to: "None"
+      to: "No Game"
     condition:
       condition: template
-      value_template: "{{ trigger.from_state.state not in ['None', 'unavailable'] }}"
+      value_template: "{{ trigger.from_state.state not in ['No Game', 'unavailable', 'unknown'] }}"
     action:
       service: logbook.log
       data:
@@ -99,7 +128,7 @@ automation:
 - Check the API health endpoint: `http://your-api-ip:5000/health`
 
 ### Cover art not displaying
-- Ensure Giant Bomb API key is configured in the Xbox API settings
+- Some games and apps have no artwork on Xbox
 - Check the Xbox API web interface at `http://your-api-ip:5000`
 - Verify there's an active game being played
 

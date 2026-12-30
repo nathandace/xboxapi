@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Web;
 using XboxApi.Models;
 
 namespace XboxApi.Services;
@@ -13,8 +13,9 @@ public class XboxAuthService : IXboxAuthService
     private readonly ILogger<XboxAuthService> _logger;
     private readonly string _tokensFilePath;
     private readonly ConcurrentDictionary<string, XboxTokenData> _tokenStorage = new();
-    private readonly ConcurrentDictionary<string, StateData> _stateStorage = new();
+    private readonly ConcurrentDictionary<string, PendingDeviceSignIn> _pendingSignIns = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _refreshSemaphores = new();
+    private readonly ConcurrentDictionary<string, bool> _needsSignIn = new();
 
     /// <summary>
     /// Initializes a new instance of the XboxAuthService class
@@ -29,59 +30,83 @@ public class XboxAuthService : IXboxAuthService
     }
 
     /// <summary>
-    /// Generates an authorization URL for Xbox Live authentication
+    /// Starts a device code sign-in, which the user finishes on Microsoft's site
     /// </summary>
-    /// <param name="username">The username to authenticate</param>
-    /// <returns>Authorization URL for Microsoft OAuth</returns>
-    public Task<string> GetAuthorizationUrlAsync(string username)
+    /// <param name="username">The name to save the account under. By default, the one it already has, or its gamertag</param>
+    /// <returns>The code to enter and the page to enter it on</returns>
+    public async Task<DeviceSignIn> StartDeviceSignInAsync(string? username)
     {
-        var state = Guid.NewGuid().ToString();
-        var stateData = new StateData
+        foreach (var expired in _pendingSignIns.Where(kvp => kvp.Value.IsExpired))
         {
-            Username = username,
-            Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            _pendingSignIns.TryRemove(expired.Key, out _);
+        }
+
+        var formData = new List<KeyValuePair<string, string>>
+        {
+            new("client_id", XboxApiConfig.ClientId),
+            new("response_type", "device_code"),
+            new("scope", XboxApiConfig.Scopes)
         };
 
-        _stateStorage[state] = stateData;
+        var response = await _httpClient.PostAsync(XboxApiConfig.DeviceCodeEndpoint,
+            new FormUrlEncodedContent(formData));
 
-        var queryParams = HttpUtility.ParseQueryString(string.Empty);
-        queryParams["client_id"] = XboxApiConfig.ClientId;
-        queryParams["response_type"] = "code";
-        queryParams["redirect_uri"] = XboxApiConfig.RedirectUri;
-        queryParams["scope"] = XboxApiConfig.Scopes;
-        queryParams["state"] = state;
+        response.EnsureSuccessStatusCode();
+        var json = await response.Content.ReadAsStringAsync();
+        var deviceCode = JsonSerializer.Deserialize<DeviceCodeResponse>(json)
+            ?? throw new InvalidOperationException("Failed to deserialize device code response");
 
-        var authUrl = $"{XboxApiConfig.AuthorizeEndpoint}?{queryParams}";
-        
-        return Task.FromResult(authUrl);
+        var flowId = Guid.NewGuid().ToString();
+        _pendingSignIns[flowId] = new PendingDeviceSignIn
+        {
+            Username = username,
+            DeviceCode = deviceCode.DeviceCode,
+            ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(deviceCode.ExpiresIn)
+        };
+
+        return new DeviceSignIn
+        {
+            FlowId = flowId,
+            UserCode = deviceCode.UserCode,
+            VerificationUri = deviceCode.VerificationUri,
+            Interval = deviceCode.Interval,
+            ExpiresIn = deviceCode.ExpiresIn
+        };
     }
 
     /// <summary>
-    /// Exchanges an authorization code for Xbox Live tokens
+    /// Checks a device code sign-in once, and stores the user's tokens if it is finished
     /// </summary>
-    /// <param name="code">Authorization code from Microsoft OAuth</param>
-    /// <param name="state">State parameter for security validation</param>
-    /// <returns>Xbox token data including access and refresh tokens</returns>
-    public async Task<XboxTokenData> ExchangeCodeForTokensAsync(string code, string state)
+    /// <param name="flowId">The flow id returned when the sign-in was started</param>
+    /// <returns>Xbox token data once the user has signed in, null while still waiting</returns>
+    /// <exception cref="InvalidOperationException">The sign-in is unknown, expired or was declined</exception>
+    public async Task<XboxTokenData?> PollDeviceSignInAsync(string flowId)
     {
-        if (!_stateStorage.TryGetValue(state, out var stateData) || stateData.IsExpired)
+        if (!_pendingSignIns.TryGetValue(flowId, out var pending) || pending.IsExpired)
         {
-            throw new InvalidOperationException("Invalid or expired state parameter");
+            _pendingSignIns.TryRemove(flowId, out _);
+            throw new InvalidOperationException("This sign-in has expired. Please start again.");
         }
 
-        var username = stateData.Username;
-        _stateStorage.TryRemove(state, out _);
+        var tokenResponse = await RedeemDeviceCodeAsync(flowId, pending.DeviceCode);
+        if (tokenResponse == null)
+        {
+            return null;
+        }
 
-
-        // Exchange code for Microsoft tokens
-        var tokenResponse = await ExchangeCodeForMicrosoftTokenAsync(code);
-        
+        // The device code works only once, so this sign-in is over whatever happens next
+        _pendingSignIns.TryRemove(flowId, out _);
         // Get Xbox Live tokens
         var xblToken = await GetXboxLiveTokenAsync(tokenResponse.AccessToken);
         var xstsToken = await GetXstsTokenAsync(xblToken);
         
         // Get user info and gamertag
         var userInfo = await GetUserInfoAsync(xstsToken.Token, xstsToken.UserHash);
+
+        // Signing in again should update the saved account, not add it twice
+        var username = pending.Username
+            ?? _tokenStorage.Values.FirstOrDefault(saved => saved.Gamertag == userInfo.Gamertag)?.Username
+            ?? userInfo.Gamertag;
 
         _logger.LogInformation("Successfully authenticated {Username} with gamertag {Gamertag}", username, userInfo.Gamertag);
 
@@ -90,7 +115,7 @@ public class XboxAuthService : IXboxAuthService
             AccessToken = tokenResponse.AccessToken,
             RefreshToken = tokenResponse.RefreshToken,
             ExpiresIn = tokenResponse.ExpiresIn,
-            ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(tokenResponse.ExpiresIn).ToUnixTimeMilliseconds(),
+            ExpiresAt = EarliestExpiry(tokenResponse, xstsToken),
             XblToken = xblToken,
             XstsToken = xstsToken.Token,
             UserHash = xstsToken.UserHash,
@@ -101,6 +126,7 @@ public class XboxAuthService : IXboxAuthService
 
 
         _tokenStorage[username] = tokenData;
+        _needsSignIn.TryRemove(username, out _);
         await SaveTokensAsync();
 
 
@@ -111,8 +137,9 @@ public class XboxAuthService : IXboxAuthService
     /// Refreshes expired Xbox Live tokens for a user
     /// </summary>
     /// <param name="username">The username to refresh tokens for</param>
+    /// <param name="rejectedXstsToken">A token Xbox Live has refused, which is replaced even if it has not expired</param>
     /// <returns>Refreshed Xbox token data</returns>
-    public async Task<XboxTokenData> RefreshTokensAsync(string username)
+    public async Task<XboxTokenData> RefreshTokensAsync(string username, string? rejectedXstsToken = null)
     {
         var semaphore = _refreshSemaphores.GetOrAdd(username, _ => new SemaphoreSlim(1, 1));
         
@@ -125,14 +152,23 @@ public class XboxAuthService : IXboxAuthService
             }
 
             // Check if tokens were already refreshed by another thread
-            if (!currentTokens.IsExpiringSoon)
+            if (!currentTokens.IsExpiringSoon && currentTokens.XstsToken != rejectedXstsToken)
             {
                 return currentTokens;
             }
 
 
             _logger.LogInformation("Refreshing tokens for {Username}", username);
-            var tokenResponse = await RefreshMicrosoftTokenAsync(currentTokens.RefreshToken);
+            MicrosoftTokenResponse tokenResponse;
+            try
+            {
+                tokenResponse = await RefreshMicrosoftTokenAsync(currentTokens.RefreshToken);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.BadRequest)
+            {
+                _needsSignIn[username] = true;
+                throw;
+            }
             
             var xblToken = await GetXboxLiveTokenAsync(tokenResponse.AccessToken);
             var xstsToken = await GetXstsTokenAsync(xblToken);
@@ -142,7 +178,7 @@ public class XboxAuthService : IXboxAuthService
                 AccessToken = tokenResponse.AccessToken,
                 RefreshToken = tokenResponse.RefreshToken,
                 ExpiresIn = tokenResponse.ExpiresIn,
-                ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(tokenResponse.ExpiresIn).ToUnixTimeMilliseconds(),
+                ExpiresAt = EarliestExpiry(tokenResponse, xstsToken),
                 XblToken = xblToken,
                 XstsToken = xstsToken.Token,
                 UserHash = xstsToken.UserHash,
@@ -152,6 +188,7 @@ public class XboxAuthService : IXboxAuthService
             };
 
             _tokenStorage[username] = refreshedTokens;
+            _needsSignIn.TryRemove(username, out _);
             await SaveTokensAsync();
 
             _logger.LogInformation("Successfully refreshed tokens for {Username}", username);
@@ -162,6 +199,12 @@ public class XboxAuthService : IXboxAuthService
             semaphore.Release();
         }
     }
+
+    /// <summary>
+    /// Whether Microsoft has refused to renew this user's sign-in, so only signing in again will help
+    /// </summary>
+    /// <param name="username">The username to check</param>
+    public bool NeedsSignIn(string username) => _needsSignIn.ContainsKey(username);
 
     /// <summary>
     /// Retrieves stored tokens for a user
@@ -182,6 +225,7 @@ public class XboxAuthService : IXboxAuthService
     public async Task<bool> RemoveUserAsync(string username)
     {
         var removed = _tokenStorage.TryRemove(username, out _);
+        _needsSignIn.TryRemove(username, out _);
         if (removed)
         {
             await SaveTokensAsync();
@@ -281,29 +325,44 @@ public class XboxAuthService : IXboxAuthService
 
     // Private helper methods
     /// <summary>
-    /// Exchanges authorization code for Microsoft access tokens
+    /// Asks Microsoft whether the user has finished signing in
     /// </summary>
-    /// <param name="code">The authorization code from Microsoft OAuth</param>
-    /// <returns>Microsoft token response containing access and refresh tokens</returns>
-    private async Task<MicrosoftTokenResponse> ExchangeCodeForMicrosoftTokenAsync(string code)
+    /// <param name="flowId">The sign-in being checked, dropped if Microsoft has ended it</param>
+    /// <param name="deviceCode">The device code from Microsoft</param>
+    /// <returns>Microsoft token response, or null while the user has not finished</returns>
+    private async Task<MicrosoftTokenResponse?> RedeemDeviceCodeAsync(string flowId, string deviceCode)
     {
         var formData = new List<KeyValuePair<string, string>>
         {
             new("client_id", XboxApiConfig.ClientId),
-            new("code", code),
-            new("grant_type", "authorization_code"),
-            new("redirect_uri", XboxApiConfig.RedirectUri),
-            new("scope", XboxApiConfig.Scopes)
+            new("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            new("device_code", deviceCode)
         };
 
-        var response = await _httpClient.PostAsync(XboxApiConfig.TokenEndpoint, 
+        var response = await _httpClient.PostAsync(XboxApiConfig.TokenEndpoint,
             new FormUrlEncodedContent(formData));
 
-        response.EnsureSuccessStatusCode();
-        var json = await response.Content.ReadAsStringAsync();
-        
-        return JsonSerializer.Deserialize<MicrosoftTokenResponse>(json) 
-            ?? throw new InvalidOperationException("Failed to deserialize token response");
+        // Microsoft reports "still waiting" as a 400 with an error code in the body
+        if (response.StatusCode != HttpStatusCode.BadRequest)
+        {
+            response.EnsureSuccessStatusCode();
+            return JsonSerializer.Deserialize<MicrosoftTokenResponse>(await response.Content.ReadAsStringAsync())
+                ?? throw new InvalidOperationException("Failed to deserialize token response");
+        }
+
+        var error = JsonSerializer.Deserialize<MicrosoftErrorResponse>(await response.Content.ReadAsStringAsync());
+        if (error?.Error is "authorization_pending" or "slow_down")
+        {
+            return null;
+        }
+
+        _pendingSignIns.TryRemove(flowId, out _);
+        throw new InvalidOperationException(error?.Error switch
+        {
+            "authorization_declined" or "access_denied" => "The sign-in was declined.",
+            "expired_token" => "This sign-in has expired. Please start again.",
+            _ => $"Microsoft rejected the sign-in: {error?.ErrorDescription ?? error?.Error}"
+        });
     }
 
     /// <summary>
@@ -344,7 +403,7 @@ public class XboxAuthService : IXboxAuthService
             {
                 AuthMethod = "RPS",
                 SiteName = "user.auth.xboxlive.com",
-                RpsTicket = $"d={accessToken}"
+                RpsTicket = $"t={accessToken}"
             },
             RelyingParty = "http://auth.xboxlive.com",
             TokenType = "JWT"
@@ -397,8 +456,22 @@ public class XboxAuthService : IXboxAuthService
         return new XstsTokenResponse
         {
             Token = xstsResponse.Token,
-            UserHash = xstsResponse.DisplayClaims.Xui[0].Uhs
+            UserHash = xstsResponse.DisplayClaims.Xui[0].Uhs,
+            NotAfter = xstsResponse.NotAfter
         };
+    }
+
+    /// <summary>
+    /// Works out when a set of tokens stops working. The Xbox token can end hours before Microsoft's.
+    /// </summary>
+    /// <param name="microsoft">Microsoft token response</param>
+    /// <param name="xsts">XSTS token response</param>
+    /// <returns>Unix time in milliseconds of whichever token ends first</returns>
+    private static long EarliestExpiry(MicrosoftTokenResponse microsoft, XstsTokenResponse xsts)
+    {
+        var microsoftExpiry = DateTimeOffset.UtcNow.AddSeconds(microsoft.ExpiresIn);
+        var earliest = xsts.NotAfter < microsoftExpiry ? xsts.NotAfter.Value : microsoftExpiry;
+        return earliest.ToUnixTimeMilliseconds();
     }
 
     /// <summary>
@@ -441,6 +514,33 @@ public class XboxAuthService : IXboxAuthService
         public int ExpiresIn { get; set; }
     }
 
+    private class DeviceCodeResponse
+    {
+        [JsonPropertyName("device_code")]
+        public string DeviceCode { get; set; } = string.Empty;
+
+        [JsonPropertyName("user_code")]
+        public string UserCode { get; set; } = string.Empty;
+
+        [JsonPropertyName("verification_uri")]
+        public string VerificationUri { get; set; } = string.Empty;
+
+        [JsonPropertyName("interval")]
+        public int Interval { get; set; } = 5;
+
+        [JsonPropertyName("expires_in")]
+        public int ExpiresIn { get; set; }
+    }
+
+    private class MicrosoftErrorResponse
+    {
+        [JsonPropertyName("error")]
+        public string? Error { get; set; }
+
+        [JsonPropertyName("error_description")]
+        public string? ErrorDescription { get; set; }
+    }
+
     private class XboxLiveTokenResponse
     {
         [JsonPropertyName("Token")]
@@ -451,6 +551,9 @@ public class XboxAuthService : IXboxAuthService
     {
         [JsonPropertyName("Token")]
         public string Token { get; set; } = string.Empty;
+
+        [JsonPropertyName("NotAfter")]
+        public DateTimeOffset? NotAfter { get; set; }
 
         [JsonPropertyName("DisplayClaims")]
         public DisplayClaims DisplayClaims { get; set; } = new();
@@ -472,6 +575,7 @@ public class XboxAuthService : IXboxAuthService
     {
         public string Token { get; init; } = string.Empty;
         public string UserHash { get; init; } = string.Empty;
+        public DateTimeOffset? NotAfter { get; init; }
     }
 
     private class UserInfo

@@ -43,7 +43,13 @@ public interface IXboxApiService
     Task<UserStatusResponse> GetUserStatusAsync(string username);
     
     /// <summary>
-    /// Retrieves combined Xbox status for all authenticated users
+    /// Retrieves what each member of the family group is doing, on any device
+    /// </summary>
+    /// <returns>Every family member's status, with an error if some could not be read</returns>
+    Task<FamilyStatusResponse> GetFamilyStatusAsync();
+    
+    /// <summary>
+    /// Retrieves combined Xbox status for all signed-in users and their family groups
     /// </summary>
     /// <returns>Combined status showing active games and players</returns>
     Task<XboxStatusResponse> GetCombinedStatusAsync();

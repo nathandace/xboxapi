@@ -23,79 +23,64 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Get authentication URL for a user
+    /// Start signing a user in with a code they enter on Microsoft's site
     /// </summary>
-    /// <param name="username">The username to authenticate</param>
-    /// <returns>Authentication URL</returns>
-    [HttpGet("url")]
-    public async Task<ActionResult<ApiResponse<string>>> GetAuthUrl([FromQuery] string username)
+    /// <param name="username">The name to save the account under. By default, the one it already has, or its gamertag</param>
+    /// <returns>The code, the page to enter it on, and the flow id to poll with</returns>
+    [HttpPost("device")]
+    public async Task<ActionResult<ApiResponse<DeviceSignIn>>> StartDeviceSignIn([FromQuery] string? username = null)
     {
-        if (string.IsNullOrWhiteSpace(username))
-        {
-            return BadRequest(new ApiResponse<string>
-            {
-                Success = false,
-                Error = "Username is required"
-            });
-        }
-
         try
         {
-            var authUrl = await _authService.GetAuthorizationUrlAsync(username);
-            
-            return Ok(new ApiResponse<string>
+            return Ok(new ApiResponse<DeviceSignIn>
             {
                 Success = true,
-                Data = authUrl
+                Data = await _authService.StartDeviceSignInAsync(string.IsNullOrWhiteSpace(username) ? null : username)
             });
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to generate auth URL for user {Username}", username);
-            return StatusCode(500, new ApiResponse<string>
+            _logger.LogError(ex, "Failed to start sign-in for user {Username}", username);
+            return StatusCode(500, new ApiResponse<DeviceSignIn>
             {
                 Success = false,
-                Error = "Failed to generate authentication URL"
+                Error = "Failed to start sign-in with Microsoft"
             });
         }
     }
 
     /// <summary>
-    /// Exchange authorization code for tokens
+    /// Check whether the user has finished signing in
     /// </summary>
-    /// <param name="code">Authorization code from Microsoft</param>
-    /// <param name="state">State parameter for security</param>
-    /// <returns>Success confirmation</returns>
-    [HttpPost("callback")]
-    public async Task<ActionResult<ApiResponse<object>>> AuthCallback([FromQuery] string code, [FromQuery] string state)
+    /// <param name="flowId">The flow id returned when the sign-in was started</param>
+    /// <returns>Status "pending" or "complete"; an error if the sign-in expired or was declined</returns>
+    [HttpPost("device/poll")]
+    public async Task<ActionResult<ApiResponse<object>>> PollDeviceSignIn([FromQuery] string flowId)
     {
-        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(state))
+        if (string.IsNullOrWhiteSpace(flowId))
         {
             return BadRequest(new ApiResponse<object>
             {
                 Success = false,
-                Error = "Code and state parameters are required"
+                Error = "Flow id is required"
             });
         }
 
         try
         {
-            var tokens = await _authService.ExchangeCodeForTokensAsync(code, state);
-            
+            var tokens = await _authService.PollDeviceSignInAsync(flowId);
+
             return Ok(new ApiResponse<object>
             {
                 Success = true,
-                Data = new 
-                { 
-                    Message = "Authentication successful",
-                    tokens.Username,
-                    tokens.Gamertag
-                }
+                Data = tokens == null
+                    ? new { Status = "pending" }
+                    : new { Status = "complete", tokens.Username, tokens.Gamertag }
             });
         }
         catch (InvalidOperationException ex)
         {
-            _logger.LogWarning("Invalid state or code provided: {Message}", ex.Message);
+            _logger.LogWarning("Sign-in ended without tokens: {Message}", ex.Message);
             return BadRequest(new ApiResponse<object>
             {
                 Success = false,
@@ -104,7 +89,7 @@ public class AuthController : ControllerBase
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to exchange code for tokens");
+            _logger.LogError(ex, "Failed to complete sign-in");
             return StatusCode(500, new ApiResponse<object>
             {
                 Success = false,

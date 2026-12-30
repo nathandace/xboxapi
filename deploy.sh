@@ -69,8 +69,9 @@ read -p "Press Enter to continue, or Ctrl+C to cancel..."
 echo "🔨 Building .NET application for linux-arm64..."
 cd XboxApi
 
-# Clean previous builds
+# Clean previous builds. The old publish folder may hold sign-ins that earlier versions of this script copied there.
 dotnet clean
+rm -rf ./publish
 
 # Publish self-contained for ARM64
 dotnet publish -c Release -r linux-arm64 --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=false -o ./publish
@@ -82,27 +83,6 @@ fi
 
 echo "✅ .NET application built successfully"
 
-# Copy existing tokens.json and config.json if they exist
-TOKENS_FOUND=false
-CONFIG_FOUND=false
-
-if [ -f "tokens.json" ]; then
-    echo "✅ Including existing tokens.json"
-    cp tokens.json ./publish/
-    TOKENS_FOUND=true
-elif [ -f "../../src/tokens.json" ]; then
-    echo "✅ Including existing tokens.json from old location"
-    cp ../../src/tokens.json ./publish/
-    TOKENS_FOUND=true
-fi
-
-# Copy existing config.json if it exists
-if [ -f "config.json" ]; then
-    echo "✅ Including existing config.json"
-    cp config.json ./publish/
-    CONFIG_FOUND=true
-fi
-
 # Clean up any nested publish directory that might have been created during file copying
 if [ -d "./publish/publish" ]; then
     echo "🧹 Cleaning up nested publish directory..."
@@ -112,16 +92,9 @@ fi
 # Create deployment package
 echo "📋 Creating deployment package..."
 cd publish
-tar -czf ../xbox-api-dotnet-deploy.tar.gz .
+# Never send this machine's sign-ins or history, which would replace the ones on the Pi
+tar -czf ../xbox-api-dotnet-deploy.tar.gz --exclude='./tokens.json' --exclude='./history.json*' --exclude='./config.json' .
 cd ..
-
-if [ "$TOKENS_FOUND" = false ]; then
-    echo "⚠️  No existing tokens.json found (users will need to re-authenticate)"
-fi
-
-if [ "$CONFIG_FOUND" = false ]; then
-    echo "⚠️  No existing config.json found (cover art will be disabled)"
-fi
 
 # Copy to Pi
 echo ""
@@ -190,7 +163,7 @@ timeout 3s ./XboxApi 2>&1 | head -5 || echo "✅ Executable starts correctly (ti
 
 # Check tokens.json status
 if [ -f "tokens.json" ]; then
-    echo "✅ tokens.json deployed successfully"
+    echo "✅ Existing sign-ins on the Pi kept"
     # Show how many users are in tokens.json (without showing sensitive data)
     if command -v jq >/dev/null 2>&1; then
         TOKEN_COUNT=\$(jq 'keys | length' tokens.json 2>/dev/null || echo "unknown")
@@ -200,24 +173,6 @@ if [ -f "tokens.json" ]; then
     fi
 else
     echo "⚠️  No tokens.json found - users will need to authenticate"
-fi
-
-# Check config.json status
-if [ -f "config.json" ]; then
-    echo "✅ config.json deployed successfully"
-    # Show if cover art is enabled (without showing sensitive data)
-    if command -v jq >/dev/null 2>&1; then
-        COVER_ART_ENABLED=\$(jq -r '.EnableCoverArt // false' config.json 2>/dev/null || echo "false")
-        if [ "\$COVER_ART_ENABLED" = "true" ]; then
-            echo "📊 Cover art is enabled"
-        else
-            echo "📊 Cover art is disabled"
-        fi
-    else
-        echo "📊 config.json file is present"
-    fi
-else
-    echo "⚠️  No config.json found - cover art will be disabled"
 fi
 
 echo "✅ Application files verified on Pi"
@@ -305,9 +260,9 @@ echo "🏠 Hostname: $PI_NAME"
 echo "👤 User: $PI_USER"
 echo ""
 if [ -f "tokens.json" ]; then
-    echo "🔐 Authentication tokens deployed - existing users should work immediately"
+    echo "🔐 Existing sign-ins and play history were kept"
 else
-    echo "⚠️  No tokens deployed - users will need to authenticate via web interface"
+    echo "⚠️  Nobody is signed in on this Pi yet - open the page above to sign in"
 fi
 echo ""
 echo "📋 Management commands:"

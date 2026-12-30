@@ -15,4 +15,9 @@
     <PackageReference Include="Swashbuckle.AspNetCore" Version="9.0.3" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Personal data. Publishing it would overwrite the deployed copy with this machine's. -->
+    <Content Remove="history.json*;tokens.json;publish/**" />
+  </ItemGroup>
+
 </Project>

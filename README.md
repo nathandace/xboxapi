@@ -36,20 +36,17 @@ The Xbox API requires users to authenticate with their Microsoft accounts to acc
 
 ### Adding Your First User
 
-1. **Open the Management UI**: Navigate to http://localhost:5000
-2. **Enter Microsoft Email**: In the "Add New User" section, enter the email address associated with your Microsoft/Xbox account
-3. **Click "Add User"**: This opens a Microsoft authentication popup
-4. **Sign In**: Complete the Microsoft OAuth flow in the popup window
-5. **Copy Redirect URL**: After signing in, copy the entire URL from the popup's address bar (starts with `https://login.live.com/oauth20_desktop.srf?code=...`)
-6. **Paste & Complete**: Paste the full URL into the text box and click "Complete Authentication"
-7. **Success!**: Your Xbox account is now authenticated and will appear in the user list
+1. **Open the page**: Navigate to http://localhost:5000
+2. **Click "Sign in with Microsoft"**: This shows a short code and opens a Microsoft sign-in window
+3. **Sign in as a parent**: Enter the code if Microsoft asks for it. You can also open the link on another device. Check the account shown, because Microsoft may pick whichever one the browser already uses
+4. **Done**: The page notices when you finish and shows your family
 
 ### Authentication Notes
 
-- **Email Requirement**: You must enter the exact email address you'll use to sign in to Microsoft
-- **Token Lifespan**: Xbox tokens last approximately 90 days and will auto-refresh when possible
-- **Multiple Users**: Add multiple Xbox accounts by repeating the process
-- **Re-authentication**: Use the "Re-auth" button when tokens expire
+- **Staying Signed In**: The app renews its sign-in by itself. If Microsoft ever refuses, the page says so and offers "Sign in again"
+- **Family**: Sign in once as a parent. Everyone in your Xbox family group is then monitored without signing in themselves
+- **Hidden Members**: If someone always looks offline, their privacy settings may be hiding them from you. Add them as a friend or change that setting
+- **Multiple Users**: To monitor people outside your family group, add their accounts by repeating the process
 
 ### Raspberry Pi Deployment
 
@@ -64,13 +61,15 @@ The Xbox API requires users to authenticate with their Microsoft accounts to acc
    ./deploy.sh
    ```
 
+   This updates only the app. Sign-ins (`tokens.json`) and play history (`history.json`) on the Pi are left alone, so on a new Pi, sign in on its page after deploying.
+
 3. **Access API**: http://YOUR_PI_IP:5000
 
 ## 🔧 API Endpoints
 
 ### Authentication
-- `GET /auth/url?username={username}` - Get OAuth URL
-- `POST /auth/callback?code={code}&state={state}` - Exchange code for tokens
+- `POST /auth/device` - Start sign-in; returns the code to enter, the page to enter it on, and a `flowId`
+- `POST /auth/device/poll?flowId={flowId}` - Check the sign-in every `interval` seconds until `status` is `complete`
 - `GET /auth/status?username={username}` - Check auth status
 - `POST /auth/refresh?username={username}` - Refresh tokens
 
@@ -81,6 +80,8 @@ The Xbox API requires users to authenticate with their Microsoft accounts to acc
 - `GET /xbox/games/{username}` - Get recent games
 - `GET /xbox/status/{username}` - Get comprehensive status
 - `GET /xbox/status` - **Main endpoint for Home Assistant**
+- `GET /xbox/family` - What each family member is doing, on any device
+- `GET /xbox/history?days={days}` - Who played what and when, up to 90 days back
 - `GET /xbox/status-all` - Get all users' status
 - `GET /xbox/game/{gameId}/players` - Get players in specific game
 
@@ -91,8 +92,6 @@ The Xbox API requires users to authenticate with their Microsoft accounts to acc
 ### System
 - `GET /health` - Health check
 - `GET /metrics` - Performance metrics
-- `GET /api/config` - Get cover art configuration
-- `PUT /api/config` - Update cover art configuration
 
 ## 🏥 Health Monitoring
 
@@ -181,21 +180,17 @@ sudo systemctl stop xbox-api-dotnet
 The Xbox API includes a built-in web interface for easy management:
 
 ### Features
-- **User Management**: Add, remove, and re-authenticate Xbox users
-- **Real-time Status**: View current gaming activity and active players
-- **Cover Art**: Configure Giant Bomb API integration for game artwork
-- **Health Monitoring**: Check API status and performance metrics
-- **Token Management**: Monitor token expiration and refresh status
+- **Family**: What everyone in your Xbox family group is doing now, updated every minute
+- **Play History**: Who played what, for how long, and when they stopped each night
+- **Accounts**: Add or remove Microsoft accounts, with a warning if one needs to sign in again
+- **Cover Art**: Game artwork from Xbox, with nothing to set up
 
-### Cover Art Configuration
-1. Get a free API key from [Giant Bomb API](https://www.giantbomb.com/api/)
-2. Enter the API key in the "Cover Art Settings" section
-3. Save the configuration to enable game cover art in Home Assistant
-
-### User Status Indicators
-- **🟢 Green**: User authenticated and tokens valid
-- **🟡 Yellow**: Tokens expiring soon (≤14 days)
-- **🔴 Red**: Tokens expired, re-authentication required
+### Play History
+- The app checks once a minute and records only while it is running, so times are accurate to about a minute
+- A day runs from 5 AM to 5 AM, so playing past midnight counts towards the evening before
+- A game left open on a console that is still on counts as playing
+- History is kept for 90 days in `history.json`, next to `tokens.json`. Delete that file while the app is stopped to erase it
+- The API has no login, so anyone on your network can read it. Do not expose the app to the internet
 
 ## 📝 Logging
 
@@ -214,10 +209,10 @@ Logs are written to:
 ### Common Issues:
 
 1. **Authentication Failed**:
-   - Ensure you're using the correct Microsoft email address
-   - Check that you copied the complete redirect URL (starts with `https://login.live.com/`)
+   - Check under Settings that the right Xbox account was signed in
+   - Finish signing in within 15 minutes, before the code expires
    - Try clearing browser cookies for Microsoft login
-   - Verify the popup window wasn't blocked by your browser
+   - If the popup was blocked, use the link shown next to the code
 
 2. **Service won't start**:
    ```bash
@@ -242,10 +237,8 @@ Logs are written to:
    # Check user authentication status
    ```
 
-6. **Cover art not working**:
-   - Verify Giant Bomb API key is valid and saved
-   - Check that "Enable Cover Art" is turned on
-   - Some games may not have cover art available
+6. **Cover art missing**:
+   - Some games and apps have no artwork on Xbox. The page shows an initial instead
 
 ## 📈 Performance
 

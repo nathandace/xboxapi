@@ -270,6 +270,7 @@ FodyWeavers.xsd
 
 # Application specific
 tokens.json
+history.json*
 logs/
 appsettings.*.json
 !appsettings.json
