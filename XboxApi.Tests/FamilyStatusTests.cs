@@ -84,6 +84,71 @@ public sealed class FamilyStatusTests : IDisposable
         Assert.Equal(JsonValueKind.Null, status.GetProperty("activeGame").GetProperty("coverArtUrl").ValueKind);
     }
 
+    [Theory]
+    [InlineData("parent@example.com", "Phone Game")]
+    [InlineData("KidPlaying", "Hunting Game")]
+    public async Task Recent_games_work_for_an_account_or_a_family_members_gamertag(string name, string expected)
+    {
+        var (status, body) = await GetAsync($"/xbox/games/{name}");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var game = Assert.Single(body.GetProperty("data").GetProperty("titles").EnumerateArray());
+        Assert.Equal(expected, game.GetProperty("name").GetString());
+        Assert.Equal(50, game.GetProperty("achievement").GetProperty("currentGamerscore").GetInt32());
+    }
+
+    [Fact]
+    public async Task Recent_games_for_someone_unknown_are_refused()
+    {
+        var (status, _) = await GetAsync("/xbox/games/Stranger");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, status);
+    }
+
+    [Fact]
+    public async Task Everyone_has_a_small_profile_picture_even_when_offline()
+    {
+        var (_, status) = await GetAsync("/xbox/status");
+        var (_, family) = await GetAsync("/xbox/family");
+
+        var members = Members(family);
+        Assert.Equal("https://images-eds-ssl.xboxlive.com/image?url=pic3&format=png&w=208&h=208", members["KidOffline"].GetProperty("profilePicUrl").GetString());
+        const string playing = "https://images-eds-ssl.xboxlive.com/image?url=pic2&format=png&w=208&h=208";
+        Assert.Equal(playing, members["KidPlaying"].GetProperty("profilePicUrl").GetString());
+        Assert.Equal(playing, Assert.Single(status.GetProperty("users").EnumerateArray()).GetProperty("profilePicUrl").GetString());
+    }
+
+    [Fact]
+    public async Task Progress_is_each_persons_own_and_left_out_when_the_game_has_no_gamerscore()
+    {
+        var (_, status) = await GetAsync("/xbox/status");
+        var (_, family) = await GetAsync("/xbox/family");
+
+        var members = Members(family);
+        foreach (var hunting in new[] { status.GetProperty("activeGame"), members["KidPlaying"] })
+        {
+            Assert.Equal(50, hunting.GetProperty("currentGamerscore").GetInt32());
+            Assert.Equal(1000, hunting.GetProperty("totalGamerscore").GetInt32());
+        }
+
+        Assert.Equal(JsonValueKind.Null, members["ParentTag"].GetProperty("totalGamerscore").ValueKind);
+        Assert.Equal(JsonValueKind.Null, members["KidOffline"].GetProperty("totalGamerscore").ValueKind);
+    }
+
+    [Fact]
+    public async Task Missing_pictures_and_progress_do_not_hide_what_is_being_played()
+    {
+        _xbox.ExtrasFail = true;
+
+        var (code, family) = await GetAsync("/xbox/family");
+
+        Assert.Equal(HttpStatusCode.OK, code);
+        var playing = Members(family)["KidPlaying"];
+        Assert.Equal("Hunting Game", playing.GetProperty("game").GetString());
+        Assert.Equal(JsonValueKind.Null, playing.GetProperty("profilePicUrl").ValueKind);
+        Assert.Equal(JsonValueKind.Null, playing.GetProperty("currentGamerscore").ValueKind);
+    }
+
     [Fact]
     public async Task History_returns_recent_sessions_newest_first()
     {
@@ -259,8 +324,13 @@ public sealed class FamilyStatusTests : IDisposable
             {"xuid":"3","state":"Offline","lastSeen":{"deviceType":"Scarlett","titleId":"1","titleName":"Home","timestamp":"2026-12-30T17:09:58"}}
             """;
 
+        private const string Progress = """
+            "achievement":{"currentAchievements":5,"totalAchievements":0,"currentGamerscore":50,"totalGamerscore":1000}
+            """;
+
         public bool FamilyFails { get; set; }
         public bool ArtFails { get; set; }
+        public bool ExtrasFail { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -291,6 +361,28 @@ public sealed class FamilyStatusTests : IDisposable
                               {"xuid":"2","gamerTag":"KidPlaying","role":"Child","email":"private-2@example.com","firstName":"private-2"},
                               {"xuid":null,"gamerTag":null,"role":"Child","email":"private-4@example.com","firstName":"private-4"}]}
                             """);
+
+                // Xbox refuses "me" here, and any request that does not name a language
+                case "https://titlehub.xboxlive.com/users/me/titles/titlehistory/decoration/detail":
+                    return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("[\"Valid Xuid is not present in the URI\"]") };
+
+                case "https://titlehub.xboxlive.com/users/xuid(1)/titles/titlehistory/decoration/achievement,image" when request.Headers.AcceptLanguage.Count > 0:
+                    return Json($$"""{"titles":[{"titleId":"100","name":"Phone Game",{{Progress}}}]}""");
+                case "https://titlehub.xboxlive.com/users/xuid(2)/titles/titlehistory/decoration/achievement,image" when request.Headers.AcceptLanguage.Count > 0:
+                    return Json($$"""{"titles":[{"titleId":"200","name":"Hunting Game",{{Progress}}}]}""");
+
+                case "https://titlehub.xboxlive.com/users/xuid(1)/titles/titleid(100)/decoration/achievement" when request.Headers.AcceptLanguage.Count > 0:
+                    return Json("""{"titles":[{"titleId":"100","name":"Phone Game","achievement":{"currentAchievements":0,"currentGamerscore":0,"totalGamerscore":0}}]}""");
+                case "https://titlehub.xboxlive.com/users/xuid(2)/titles/titleid(200)/decoration/achievement" when request.Headers.AcceptLanguage.Count > 0:
+                    return ExtrasFail
+                        ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                        : Json($$"""{"titles":[{"titleId":"200","name":"Hunting Game",{{Progress}}}]}""");
+
+                case "https://profile.xboxlive.com/users/batch/profile/settings":
+                    var pictured = JsonDocument.Parse(body).RootElement.GetProperty("userIds").EnumerateArray().Select(id => id.GetString());
+                    return ExtrasFail
+                        ? new HttpResponseMessage(HttpStatusCode.Forbidden)
+                        : Json($$"""{"profileUsers":[{{string.Join(",", pictured.Select(id => $$$"""{"id":"{{{id}}}","settings":[{"id":"GameDisplayPicRaw","value":"http://images-eds-ssl.xboxlive.com/image?url=pic{{{id}}}&format=png"}]}"""))}}]}""");
 
                 case "https://titlehub.xboxlive.com/titles/batch/decoration/image":
                     var titleId = JsonDocument.Parse(body).RootElement.GetProperty("titleIds").EnumerateArray().Single().GetString();

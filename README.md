@@ -1,16 +1,17 @@
 # Xbox API
 
-A robust, production-ready .NET Web API for Xbox Live authentication and data retrieval with improved reliability, performance, and maintainability.
+See what everyone in your Xbox family group is playing, how long they have played, and how late they stopped. One parent signs in, and nobody else has to. It runs on a Raspberry Pi or any computer, with a web page and an API for Home Assistant.
 
 ## 🛠️ Prerequisites
 
 ### Development
-- .NET SDK
+- .NET 9 SDK
 - Visual Studio 2022 or VS Code
 
 ### Raspberry Pi Deployment
-- Raspberry Pi 4 (recommended) with ARM64 OS
-- .NET Runtime (automatically handled by deployment script)
+- Raspberry Pi 4 (recommended) with a 64-bit OS
+- SSH access to the Pi, and Bash on your computer (Git Bash on Windows)
+- Nothing to install on the Pi, because the app is deployed with .NET included
 
 ## 📦 Quick Start
 
@@ -18,7 +19,8 @@ A robust, production-ready .NET Web API for Xbox Live authentication and data re
 
 1. **Clone and navigate to project folder**:
    ```bash
-   cd XboxApi
+   git clone https://github.com/nathandace/xboxapi.git
+   cd xboxapi/XboxApi
    ```
 
 2. **Run the application**:
@@ -28,11 +30,11 @@ A robust, production-ready .NET Web API for Xbox Live authentication and data re
 
 3. **Open Management UI**: http://localhost:5000
 
-   **Alternative**: View API documentation at http://localhost:5000/swagger
+   **Alternative**: View API documentation at http://localhost:5000/swagger (only when run this way, not on the Pi)
 
 ## 👤 User Authentication
 
-The Xbox API requires users to authenticate with their Microsoft accounts to access Xbox Live data. The built-in web interface makes this process straightforward.
+The app reads Xbox Live with a Microsoft account that you sign in on its page.
 
 ### Adding Your First User
 
@@ -53,7 +55,7 @@ The Xbox API requires users to authenticate with their Microsoft accounts to acc
 1. **Update deployment script** with your Pi's IP:
    ```bash
    nano deploy.sh
-   # Update PI_HOST and PI_NAME variables
+   # Update PI_HOST and PI_NAME, and PI_USER and PI_PATH if your username is not admin
    ```
 
 2. **Deploy to Pi**:
@@ -76,42 +78,23 @@ The Xbox API requires users to authenticate with their Microsoft accounts to acc
 ### Xbox Data
 - `GET /xbox/profile/{username}` - Get Xbox profile
 - `GET /xbox/presence/{username}` - Get Xbox presence
-- `GET /xbox/friends/{username}` - Get friends list
-- `GET /xbox/games/{username}` - Get recent games
-- `GET /xbox/status/{username}` - Get comprehensive status
+- `GET /xbox/friends/{username}` - Get friends' Xbox user ids (Xbox does not send their names here)
+- `GET /xbox/games/{name}` - Get recent games and the gamerscore earned in each
+- `GET /xbox/status/{username}` - Get profile, presence and recent games together
 - `GET /xbox/status` - **Main endpoint for Home Assistant**
-- `GET /xbox/family` - What each family member is doing, on any device
+- `GET /xbox/family` - What each family member is doing, on any device, with their profile picture and gamerscore in that game
 - `GET /xbox/history?days={days}` - Who played what and when, up to 90 days back
-- `GET /xbox/status-all` - Get all users' status
+- `GET /xbox/status-all` - Get profile and presence for every signed-in account
 - `GET /xbox/game/{gameId}/players` - Get players in specific game
+
+`{username}` is a signed-in account, as listed by `/api/users`. `{name}` can also be the gamertag of anyone in the family group.
 
 ### User Management
 - `GET /api/users` - List authenticated users
 - `DELETE /api/users/{username}` - Remove user
 
 ### System
-- `GET /health` - Health check
-- `GET /metrics` - Performance metrics
-
-## 🏥 Health Monitoring
-
-The API includes comprehensive health monitoring:
-
-```bash
-# Check overall health
-curl http://localhost:5000/health
-
-# Get detailed metrics
-curl http://localhost:5000/metrics
-```
-
-### Metrics Include:
-- Request statistics (total, success, failure rates)
-- Response times and performance
-- Memory usage and garbage collection
-- HTTP client connection pooling stats
-- Cache hit rates
-- Token refresh statistics
+- `GET /health` - Whether the app is running, and how many sign-ins are valid
 
 ## 📊 Home Assistant Integration
 
@@ -119,11 +102,12 @@ Configure your Home Assistant to use the Xbox API:
 
 ```yaml
 rest:
-  - resource: "http://192.168.1.10:5000/xbox/status"
+  - resource: "http://YOUR_PI_IP:5000/xbox/status"
     scan_interval: 60
     timeout: 30
-    headers:
-      User-Agent: "Home Assistant Xbox Integration"
+    sensor:
+      - name: "Xbox Active Game"
+        value_template: "{{ value_json.activeGame.name }}"
 ```
 
 For detailed Home Assistant configuration examples and dashboard cards, see the [Home Assistant Integration Guide](XboxApi/HomeAssist/README.md).
@@ -134,31 +118,38 @@ For detailed Home Assistant configuration examples and dashboard cards, see the 
 ```
 XboxApi/
 ├── Controllers/          # API controllers
-├── Services/            # Business logic and Xbox API calls
+├── Services/            # Sign-in, Xbox API calls and play history
 ├── Models/              # Data models and responses
 ├── HomeAssist/          # Home Assistant configuration files
-└── wwwroot/             # Static web files
+└── wwwroot/             # The web page
+XboxApi.Tests/           # Tests, with Microsoft and Xbox Live stubbed
+deploy.sh                # Deploys to a Raspberry Pi
 ```
 
 ### Key Services
-- `XboxAuthService`: Token management and OAuth flow
-- `XboxApiService`: Xbox Live API calls with retry policies
-- `MetricsService`: Performance and usage tracking
-- `XboxApiHealthCheck`: Service health monitoring
+- `XboxAuthService`: Microsoft sign-in, and storing and renewing tokens
+- `XboxApiService`: Xbox Live calls, the family group, cover art and pictures
+- `HistoryRecorder` and `HistoryService`: Check once a minute, and keep the play history
+
+### Running the Tests
+From the repository folder. No Xbox account is needed.
+```bash
+dotnet test
+```
 
 ### Adding New Features
 1. Create models in `Models/`
 2. Add service methods in `Services/`
 3. Create controller endpoints in `Controllers/`
-4. Update health checks if needed
+4. Add tests in `XboxApi.Tests/`
+5. Update this file and `XboxApi/HomeAssist/` if they describe what you changed
 
 ## 🐳 Production Deployment
 
 The deployment script creates a systemd service with:
-- Automatic restart on failure
-- Resource limits
-- Log rotation
-- Service monitoring
+- Automatic start with the Pi, and restart on failure
+- A 200 MB memory limit
+- Logs in the systemd journal
 
 ### Service Management
 ```bash
@@ -180,10 +171,11 @@ sudo systemctl stop xbox-api-dotnet
 The Xbox API includes a built-in web interface for easy management:
 
 ### Features
-- **Family**: What everyone in your Xbox family group is doing now, updated every minute
-- **Play History**: Who played what, for how long, and when they stopped each night
+- **Playing Now**: Each person's game, how long they have been playing without a break of 10 minutes or more, their total for today, and their gamerscore in that game. Updates every minute
+- **Everyone Else**: When they were last seen, on what, and how long they played today
+- **Play History**: A timeline of each day, with the hours after midnight shaded, so a late night stands out. Select a person's row for exact times
 - **Accounts**: Add or remove Microsoft accounts, with a warning if one needs to sign in again
-- **Cover Art**: Game artwork from Xbox, with nothing to set up
+- **Pictures**: Cover art and profile pictures from Xbox, with nothing to set up
 
 ### Play History
 - The app checks once a minute and records only while it is running, so times are accurate to about a minute
@@ -194,15 +186,11 @@ The Xbox API includes a built-in web interface for easy management:
 
 ## 📝 Logging
 
-Logs are written to:
-- **Console**: Structured logs during development
-- **systemd**: Available via `journalctl` in production
+The app logs to the console, which systemd keeps on the Pi. See them with `sudo journalctl -u xbox-api-dotnet -f`.
 
-### Log Levels:
-- **Information**: Normal operations
-- **Warning**: Retry attempts, circuit breaker events
+- **Information**: Normal operations, including every request. Requests can include usernames, which may be email addresses
+- **Warning**: Retries, rejected tokens, and pictures or gamerscore that could not be read
 - **Error**: Failed operations, exceptions
-- **Debug**: Detailed HTTP requests (development only)
 
 ## 🚨 Troubleshooting
 
@@ -221,14 +209,14 @@ Logs are written to:
 
 3. **High memory usage**:
    ```bash
-   curl http://localhost:5000/metrics
-   # Check memory section
+   ps -o rss= -C XboxApi
+   # Memory in KB. About 145000 is normal, and systemd restarts the app if it goes over its 200 MB limit
    ```
 
 4. **Connection errors**:
    ```bash
    curl http://localhost:5000/health
-   # Check Xbox API health status
+   # Checks that the app is running, not that Xbox Live can be reached
    ```
 
 5. **Token issues**:
@@ -237,24 +225,26 @@ Logs are written to:
    # Check user authentication status
    ```
 
-6. **Cover art missing**:
-   - Some games and apps have no artwork on Xbox. The page shows an initial instead
+6. **Cover art or gamerscore missing**:
+   - Some games and apps have no artwork on Xbox. The page shows the player's profile picture instead
+   - Apps such as YouTube have no gamerscore, and privacy settings can hide it
+
+7. **Recent games empty for a family member**:
+   - Their privacy settings may be hiding them from you
 
 ## 📈 Performance
 
-Typical performance characteristics:
-- **Memory**: 30-60MB under normal load
-- **Response Time**: <100ms for cached responses
-- **Startup Time**: <5 seconds
-- **Connection Pool**: Automatically managed, no manual cleanup needed
+Measured on a Raspberry Pi:
+- **Memory**: About 145 MB
+- **Response Time**: A few milliseconds when cached, which lasts 30 seconds. Otherwise usually under a second, while it asks Xbox
+- **Startup Time**: About 1 second
 
 ## 🤝 Contributing
 
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Contributors
+- [JarwienNL](https://github.com/JarwienNL) worked out how to fix recent games, and suggested profile pictures and game progress
 
 ## 📄 License
 
@@ -262,4 +252,4 @@ MIT License
 
 ---
 
-**Need Help?** Check the health endpoint first, then review the logs. The API includes comprehensive error reporting and diagnostics.
+**Need Help?** Check the health endpoint first, then review the logs.

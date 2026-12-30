@@ -15,8 +15,10 @@ xbox_family_card:
     Can't reach the Xbox app.
     {% else %}
     {% for m in members %}
-    {% if m.game %}
-    🟢 **{{ m.gamertag }}** is playing **{{ m.game }}** on {{ devices.get(m.deviceType, m.deviceType) }}
+    {% if m.get('profilePicUrl') %}<img src="{{ m.profilePicUrl }}" width="24"> {% endif %}
+    {%- if m.game %}
+    🟢 **{{ m.gamertag }}** is playing **{{ m.game }}** on {{ devices.get(m.deviceType, m.deviceType) }}{% if m.get('totalGamerscore') %} ({{ m.currentGamerscore }} of {{ m.totalGamerscore }} gamerscore){% endif %}
+
     {% elif m.state != 'Offline' %}
     🔵 **{{ m.gamertag }}** is online, not in a game
     {% elif m.lastSeen %}
@@ -81,29 +83,25 @@ xbox_advanced_card:
 
 # API Health Monitoring Card
 xbox_health_card:
-  type: entities
-  title: Xbox API Health (.NET)
-  entities:
-    - entity: sensor.xbox_api_health
-      name: API Status
-      icon: mdi:heart-pulse
-    - type: attribute
-      entity: sensor.xbox_api_health
-      attribute: stats.totalUsers
-      name: Total Users
-      icon: mdi:account-group
-    - type: attribute
-      entity: sensor.xbox_api_health
-      attribute: stats.validTokens
-      name: Valid Tokens
-      icon: mdi:key-variant
-    - type: divider
-    - entity: sensor.xbox_active_game
-      name: Current Game
-      icon: mdi:gamepad-variant
-    - entity: sensor.xbox_active_players
-      name: Active Players
-      icon: mdi:account-multiple
+  type: vertical-stack
+  cards:
+    - type: entities
+      title: Xbox API Health (.NET)
+      entities:
+        - entity: sensor.xbox_api_health
+          name: API Status
+          icon: mdi:heart-pulse
+        - entity: sensor.xbox_active_game
+          name: Current Game
+          icon: mdi:gamepad-variant
+        - entity: sensor.xbox_active_players
+          name: Active Players
+          icon: mdi:account-multiple
+    # The counts are inside the stats attribute, which only a template can reach
+    - type: markdown
+      content: |
+        {% set stats = state_attr('sensor.xbox_api_health', 'stats') %}
+        {% if stats %}{{ stats.validTokens }} of {{ stats.totalUsers }} sign-ins valid{% else %}Can't reach the Xbox app{% endif %}
 
 # Compact Gaming Status Card
 xbox_compact_card:

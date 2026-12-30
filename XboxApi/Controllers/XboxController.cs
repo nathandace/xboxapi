@@ -146,7 +146,7 @@ public class XboxController : ControllerBase
     /// <summary>
     /// Get recent games for a specific user
     /// </summary>
-    /// <param name="username">The authenticated username</param>
+    /// <param name="username">An authenticated username, or the gamertag of anyone in the family group</param>
     /// <returns>Recent games and gaming history</returns>
     [HttpGet("games/{username}")]
     public async Task<ActionResult<ApiResponse<XboxGames>>> GetGames(string username)

@@ -3,6 +3,8 @@
 const REFRESH_MS = 60 * 1000;
 // Playing at 1 AM belongs to the evening before, so a day in the history runs from 5 AM to 5 AM
 const DAY_STARTS_AT_HOUR = 5;
+// A shorter break than this is still the same sitting, as in the history the app records
+const BREAK_MS = 10 * 60 * 1000;
 
 const DEVICE_NAMES = {
     Scarlett: 'Xbox Series X/S',
@@ -24,6 +26,7 @@ let family = null;         // The last answer received, kept on screen if a late
 let familyUnreachable = false;
 let sessions = null;
 let historyPerson = null;  // null means everyone
+const openRows = new Set(); // History rows showing their exact times
 let currentSignIn = null;  // Flow id of the sign-in being polled
 let notice = null;         // { text, bad } about the last thing the user did
 
@@ -68,6 +71,16 @@ function duration(milliseconds) {
 
 // ---- Loading
 
+async function checkNow() {
+    const button = byId('checkNow');
+    button.setAttribute('aria-busy', 'true');
+    button.textContent = 'Checking…';
+    // Answers often come back too fast to notice, so show for a moment that something happened
+    await Promise.all([refresh(), new Promise(resolve => setTimeout(resolve, 600))]);
+    button.removeAttribute('aria-busy');
+    button.textContent = 'Check now';
+}
+
 async function refresh() {
     try {
         const latest = await api('/xbox/family');
@@ -96,7 +109,7 @@ async function loadAccounts() {
 async function loadHistory() {
     try {
         const latest = await api(`/xbox/history?days=${byId('historyDays').value}`);
-        if (latest.success) sessions = latest.sessions;
+        if (latest.success) sessions = latest.sessions.map(session => ({ ...session, start: new Date(session.start), end: new Date(session.end) }));
     } catch (error) {
         console.error('Could not load history:', error);
     }
@@ -124,11 +137,13 @@ function renderSummary(firstRun) {
     let text;
     if (firstRun) text = 'Xbox Family';
     else if (!family) text = "Can't check Xbox right now";
-    else if (playing.length === 1) text = `${playing[0].gamertag} is playing ${playing[0].game}`;
+    else if (playing.length === 1) text = `${playing[0].gamertag} is playing`;
     else if (playing.length > 1) text = `${playing.length} people are playing`;
     else text = family.success ? 'Nobody is playing right now' : "Can't check everyone right now";
 
     setText(byId('summary'), text);
+    document.title = playing.length === 1 ? `${playing[0].gamertag}: ${playing[0].game}`
+        : playing.length ? `${playing.length} playing` : 'Xbox Family';
     setText(byId('updated'), family && !firstRun ? `Checked at ${timeOf(new Date(family.timestamp))}. Updates every minute.` : '');
     byId('checkNow').hidden = firstRun;
 }
@@ -161,44 +176,78 @@ function renderAlerts() {
 
 function renderFamily() {
     const members = family ? family.members : [];
-    byId('family').hidden = members.length === 0;
-    byId('familyList').replaceChildren(...members.map(member => {
-        const online = member.state !== 'Offline';
-        const device = member.deviceType ? deviceName(member.deviceType) : null;
-
-        let title;
-        let detail = null;
-        if (member.game) {
-            title = member.game;
-            detail = [device, member.richPresence].filter(Boolean).join(' · ');
-        } else if (online) {
-            title = 'Not in a game';
-            detail = device;
-        } else if (member.lastSeen) {
-            title = `Last seen ${ago(new Date(member.lastSeen))}`;
-            detail = device;
-        } else {
-            title = 'No activity visible';
-            detail = 'They may be offline, or their privacy settings may hide them from you.';
-        }
-
-        const status = member.game ? 'Playing' : online ? 'Online' : 'Offline';
-        return el('li', { class: `person ${status.toLowerCase()}` },
-            renderArt(member),
-            el('div', { class: 'who' },
-                el('strong', {}, member.gamertag),
-                el('span', { class: 'what' }, title),
-                detail ? el('span', { class: 'quiet' }, detail) : null),
-            el('span', { class: 'badge' }, status));
-    }));
+    const playing = members.filter(member => member.game);
+    const others = members.filter(member => !member.game);
+    byId('now').hidden = playing.length === 0;
+    byId('nowList').replaceChildren(...playing.map(renderPlaying));
+    byId('family').hidden = others.length === 0;
+    byId('familyList').replaceChildren(...others.map(renderOther));
 }
 
-function renderArt(member) {
-    const initial = el('span', { class: 'art', 'aria-hidden': 'true' }, member.gamertag.charAt(0).toUpperCase());
-    if (!member.coverArtUrl) return initial;
+function renderPlaying(member) {
+    const since = sittingStart(member.gamertag);
+    const today = playedToday(member.gamertag);
+    const sitting = since && Date.now() - since;
+    const detail = [member.deviceType && deviceName(member.deviceType), member.richPresence].filter(Boolean).join(' · ');
 
-    const image = el('img', { class: 'art', src: member.coverArtUrl, alt: '' });
-    image.addEventListener('error', () => image.replaceWith(initial));
+    return el('li', { class: 'now person' },
+        firstImage('backdrop', [member.coverArtUrl], ''),
+        firstImage('art', [member.coverArtUrl, member.profilePicUrl], initial(member.gamertag)),
+        el('div', {},
+            el('strong', { class: 'name' }, firstImage('avatar', [member.profilePicUrl], ''), el('span', {}, member.gamertag)),
+            el('span', { class: 'what' }, member.game),
+            el('span', { class: 'quiet' }, detail)),
+        el('div', { class: 'numbers' },
+            since ? el('p', { class: 'time' },
+                el('b', {}, duration(sitting)),
+                el('span', { class: 'quiet' }, `since ${timeOf(since)}`,
+                    today - sitting > BREAK_MS ? `, ${duration(today)} today` : '')) : null,
+            member.totalGamerscore ? el('div', { class: 'score' },
+                el('div', { class: 'meter', 'aria-hidden': 'true' },
+                    el('span', { style: `width: ${Math.min(100, 100 * member.currentGamerscore / member.totalGamerscore)}%` })),
+                el('span', { class: 'quiet' }, `${member.currentGamerscore.toLocaleString()} of ${member.totalGamerscore.toLocaleString()} gamerscore`)) : null));
+}
+
+function renderOther(member) {
+    const online = member.state !== 'Offline';
+    const device = member.deviceType ? ` on ${deviceName(member.deviceType)}` : '';
+    const today = playedToday(member.gamertag);
+    const text = online ? `Online${device}, not in a game`
+        : member.lastSeen ? `Last seen ${ago(new Date(member.lastSeen))}${device}`
+        : 'No activity visible. They may be offline, or their privacy settings may hide them from you.';
+
+    return el('li', { class: online ? 'person online' : 'person' },
+        firstImage('art', [member.profilePicUrl], initial(member.gamertag)),
+        el('div', { class: 'who' }, el('strong', {}, member.gamertag), el('span', { class: 'quiet' }, text)),
+        today ? el('p', { class: 'today' }, el('b', {}, duration(today)), el('span', { class: 'quiet' }, 'played today')) : null);
+}
+
+const initial = gamertag => el('span', { class: 'art', 'aria-hidden': 'true' }, gamertag.charAt(0).toUpperCase());
+
+// When someone sat down to play, across changes of game. Null if the recorder hasn't seen them yet.
+function sittingStart(gamertag) {
+    const mine = (sessions || []).filter(session => session.gamertag === gamertag).sort((a, b) => b.end - a.end);
+    if (!mine.some(session => session.ongoing)) return null;
+
+    let start = mine[0].start;
+    for (const session of mine) {
+        if (session.end >= start - BREAK_MS && session.start < start) start = session.start;
+    }
+    return start;
+}
+
+function playedToday(gamertag) {
+    const today = dayKey(new Date());
+    return timePlayed((sessions || []).filter(session => session.gamertag === gamertag && dayKey(session.start) === today));
+}
+
+// The first of these images that loads, or the fallback if none do
+function firstImage(className, urls, fallback) {
+    const [url, ...others] = urls.filter(Boolean);
+    if (!url) return fallback;
+
+    const image = el('img', { class: className, src: url, alt: '', decoding: 'sync' });
+    image.addEventListener('error', () => image.replaceWith(firstImage(className, others, fallback)));
     return image;
 }
 
@@ -242,42 +291,87 @@ function renderHistory(firstRun) {
     byId('history').hidden = firstRun || sessions === null;
     if (sessions === null) return;
 
-    const people = [...new Set([...(family ? family.members : []).map(m => m.gamertag), ...sessions.map(s => s.gamertag)])].sort();
+    const people = [...new Set(sessions.map(session => session.gamertag))].sort((a, b) => a.localeCompare(b));
     if (historyPerson && !people.includes(historyPerson)) historyPerson = null;
 
+    const pictures = new Map((family ? family.members : []).map(member => [member.gamertag, member.profilePicUrl]));
     const chips = byId('historyPeople');
-    if (chips.dataset.people !== people.join('|')) {
-        chips.dataset.people = people.join('|');
+    chips.hidden = people.length < 2;
+    const signature = JSON.stringify(people.map(person => [person, pictures.get(person)]));
+    if (chips.dataset.signature !== signature) {
+        chips.dataset.signature = signature;
         chips.replaceChildren(...[null, ...people].map(person =>
-            el('button', { type: 'button', 'data-person': person || '', onclick: () => { historyPerson = person; render(); } }, person || 'Everyone')));
+            el('button', { type: 'button', 'data-person': person || '', onclick: () => { historyPerson = person; render(); } },
+                firstImage('avatar', [pictures.get(person)], ''), person || 'Everyone')));
     }
     for (const chip of chips.children) chip.setAttribute('aria-pressed', String(chip.dataset.person === (historyPerson || '')));
 
-    const shown = sessions
-        .filter(session => !historyPerson || session.gamertag === historyPerson)
-        .map(session => ({ ...session, start: new Date(session.start), end: new Date(session.end) }));
-
+    const list = byId('historyDaysList');
+    const shown = sessions.filter(session => !historyPerson || session.gamertag === historyPerson);
     if (!shown.length) {
-        byId('historyDaysList').replaceChildren(el('p', { class: 'quiet' },
+        list.replaceChildren(el('p', { class: 'quiet' },
             'No games recorded for this period. Play is only recorded while this app is running.'));
         return;
     }
 
+    // Rebuilding the rows would drop the keyboard focus every minute
+    const focused = document.activeElement?.closest('.played')?.dataset.key;
+    byId('tip').hidden = true;
     const days = [...groupBy(shown, session => dayKey(session.start))].sort((a, b) => b[0] - a[0]);
-    byId('historyDaysList').replaceChildren(...days.map(([key, daySessions]) =>
-        el('div', { class: 'day' },
+    list.replaceChildren(...days.map(([key, daySessions]) => renderDay(key, daySessions)));
+    if (focused) [...list.querySelectorAll('.played')].find(row => row.dataset.key === focused)?.firstChild.focus({ preventScroll: true });
+}
+
+function renderDay(key, daySessions) {
+    // Built from clock hours, because a day is 23 or 25 hours long when the clocks change
+    const atHour = hour => { const date = new Date(key); date.setHours(hour); return date; };
+    const from = atHour(DAY_STARTS_AT_HOUR);
+    const to = atHour(24 + DAY_STARTS_AT_HOUR);
+    const percent = time => Math.min(100, Math.max(0, 100 * (time - from) / (to - from)));
+    const midnight = percent(atHour(24));
+
+    return el('div', { class: 'day' },
+        el('div', { class: 'day-head' },
             el('h3', {}, dayName(key)),
-            ...[...groupBy(daySessions, session => session.gamertag)].sort((a, b) => a[0].localeCompare(b[0])).map(([person, list]) => {
-                const ongoing = list.some(session => session.ongoing);
-                const last = new Date(Math.max(...list.map(session => session.end)));
-                return el('div', { class: 'day-person' },
-                    el('div', { class: 'day-total' },
-                        el('strong', {}, person),
-                        el('span', {}, `${duration(timePlayed(list))}, `, el('b', {}, ongoing ? 'still playing' : `stopped at ${timeOf(last)}`))),
-                    el('ul', {}, ...list.map(session => el('li', {},
-                        el('span', { class: 'times' }, timeRange(session)),
-                        el('span', {}, session.game, session.deviceType ? el('span', { class: 'quiet' }, ` on ${deviceName(session.deviceType)}`) : null)))));
-            }))));
+            el('div', { class: 'hours', 'aria-hidden': 'true' },
+                ...[[6, '6 AM'], [12, 'Noon'], [18, '6 PM'], [24, 'Midnight']].map(([hour, label]) =>
+                    el('span', { style: `left: ${percent(atHour(hour))}%` }, label)))),
+        ...[...groupBy(daySessions, session => session.gamertag)].sort((a, b) => a[0].localeCompare(b[0])).map(([person, list]) => {
+            const ongoing = list.some(session => session.ongoing);
+            const last = new Date(Math.max(...list.map(session => session.end)));
+            const rowKey = `${key} ${person}`;
+            const row = el('details', { class: 'played', 'data-key': rowKey, open: openRows.has(rowKey) },
+                el('summary', {},
+                    el('strong', { class: 'name' }, el('span', {}, person)),
+                    el('div', { class: 'track', 'aria-hidden': 'true' },
+                        el('i', { class: 'night', style: `left: ${midnight}%; right: 0` }),
+                        ...[12, 18, 24].map(hour => el('i', { class: 'tick', style: `left: ${percent(atHour(hour))}%` })),
+                        ...list.map(session => renderBar(session, percent))),
+                    el('span', { class: 'total' },
+                        el('b', {}, duration(timePlayed(list))),
+                        el('span', { class: 'quiet' }, ongoing ? 'still playing' : `until ${timeOf(last)}`)),
+                    el('span', { class: 'games quiet' }, [...new Set(list.map(session => session.game))].join(', '))),
+                el('ul', {}, ...list.map(session => el('li', {},
+                    el('span', { class: 'times' }, timeRange(session)),
+                    el('span', {}, session.game, session.deviceType ? el('span', { class: 'quiet' }, ` on ${deviceName(session.deviceType)}`) : null)))));
+            row.addEventListener('toggle', () => { if (row.open) openRows.add(rowKey); else openRows.delete(rowKey); });
+            return row;
+        }));
+}
+
+function renderBar(session, percent) {
+    const left = percent(session.start);
+    const bar = el('i', { class: 'bar', style: `left: min(${left}%, 100% - 5px); width: ${percent(session.end) - left}%` });
+    const tip = byId('tip');
+    bar.addEventListener('pointermove', event => {
+        if (event.pointerType !== 'mouse') return; // A tap opens the row, which lists the same times
+        tip.replaceChildren(el('b', {}, timeRange(session)), el('span', {}, session.game));
+        tip.hidden = false;
+        tip.style.left = `${Math.min(event.clientX + 12, innerWidth - tip.offsetWidth - 8)}px`;
+        tip.style.top = `${event.clientY - tip.offsetHeight - 12}px`;
+    });
+    bar.addEventListener('pointerleave', () => { tip.hidden = true; });
+    return bar;
 }
 
 function renderAccounts() {
@@ -379,7 +473,7 @@ async function removeAccount(account) {
 
 for (const button of document.querySelectorAll('[data-sign-in]')) button.addEventListener('click', startSignIn);
 byId('cancelSignIn').addEventListener('click', endSignIn);
-byId('checkNow').addEventListener('click', refresh);
+byId('checkNow').addEventListener('click', checkNow);
 byId('historyDays').addEventListener('change', async () => { await loadHistory(); render(); });
 
 // Nothing to update while nobody is looking, but catch up at once when they come back

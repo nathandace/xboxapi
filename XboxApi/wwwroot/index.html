@@ -5,8 +5,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="color-scheme" content="light dark">
+    <link rel="icon" href="icon.svg" type="image/svg+xml">
     <title>Xbox Family</title>
-    <link rel="stylesheet" href="styles.css?v=3">
+    <link rel="stylesheet" href="styles.css?v=4">
 </head>
 
 <body>
@@ -26,7 +27,7 @@
         <section id="welcome" class="panel" hidden>
             <h2>See what your family is playing</h2>
             <p>Sign in once with a parent's Microsoft account. Everyone in your Xbox family group then shows up here, and nobody else needs to sign in.</p>
-            <button type="button" class="primary" data-sign-in>Sign in with Microsoft</button>
+            <button type="button" data-sign-in>Sign in with Microsoft</button>
         </section>
 
         <section id="signIn" class="panel" aria-live="polite" hidden>
@@ -38,7 +39,11 @@
             <button type="button" id="cancelSignIn">Cancel</button>
         </section>
 
-        <section id="family" class="panel" aria-label="Family" hidden>
+        <section id="now" aria-label="Playing now" hidden>
+            <ul id="nowList"></ul>
+        </section>
+
+        <section id="family" class="panel" aria-label="Not playing" hidden>
             <ul id="familyList" class="rows"></ul>
         </section>
 
@@ -71,7 +76,9 @@
         </footer>
     </main>
 
-    <script src="app.js?v=3"></script>
+    <div id="tip" aria-hidden="true" hidden></div>
+
+    <script src="app.js?v=4"></script>
 </body>
 
 </html>

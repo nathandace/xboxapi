@@ -6,12 +6,12 @@ Thank you for your interest in contributing to Xbox API! This document provides 
 
 ### Reporting Issues
 
-1. Check existing [issues](https://github.com/yourusername/XboxApi/issues) first
+1. Check existing [issues](https://github.com/nathandace/xboxapi/issues) first
 2. Create a detailed issue with:
    - Clear description of the problem
    - Steps to reproduce
    - Expected vs actual behavior
-   - Environment details (Node.js version, OS, etc.)
+   - Environment details (.NET version, OS, etc.)
 
 ### Submitting Pull Requests
 
@@ -26,30 +26,32 @@ Thank you for your interest in contributing to Xbox API! This document provides 
 ## 🔧 Development Setup
 
 1. **Prerequisites**
-   - Node.js 16+ and npm
-   - TypeScript knowledge recommended
+   - .NET 9 SDK
 
 2. **Local Development**
    ```bash
-   git clone https://github.com/yourusername/XboxApi.git
-   cd XboxApi
-   npm install
-   npm run dev
+   git clone https://github.com/nathandace/xboxapi.git
+   cd xboxapi/XboxApi
+   dotnet run
    ```
+   Then open http://localhost:5000
 
-3. **Building**
+3. **Testing**, from the repository folder
    ```bash
-   npm run build
-   npm start
+   dotnet test
    ```
 
 ## 📋 Coding Standards
 
-### TypeScript/JavaScript
-- Use TypeScript for new code
+### C# and JavaScript
 - Follow existing code style and formatting
-- Add JSDoc comments for public APIs
+- Add XML documentation comments to C# methods
 - Use meaningful variable and function names
+- The page is plain HTML, CSS and JavaScript, with no build step
+
+### Private Data
+- Never commit `tokens.json` or `history.json`. They hold sign-ins and play history, and git ignores them
+- Use made-up names, emails and gamertags in tests, examples and screenshots
 
 ### Commit Messages
 - Use present tense: "Add feature" not "Added feature"
@@ -58,29 +60,17 @@ Thank you for your interest in contributing to Xbox API! This document provides 
 - Reference issues and pull requests when applicable
 
 ### Testing
-- Test your changes thoroughly with multiple Xbox accounts
+- Add a test that fails without your change. Microsoft and Xbox Live are stubbed, so no account is needed
+- Try it with a real account too, because the stubs only know what Xbox did when they were written
 - Verify Home Assistant integration still works
 - Check that authentication flow works correctly
 
 ## 🎯 Areas Where We Need Help
 
-### High Priority
-- **Front-End Improvements**: Better responsive design and UX
-- **Authentication UX**: Simplify the OAuth redirect flow
-- **Error Handling**: More robust error recovery
-- **Documentation**: More examples and use cases
-
-### Medium Priority
 - **WebSocket Support**: Real-time updates for Home Assistant
-- **API Rate Limiting**: Intelligent throttling
-- **Monitoring**: Enhanced metrics and logging
-- **Systemd Service**: System service integration for Linux
-
-### Nice to Have
-- **Dark Mode**: For the web dashboard
-- **Mobile App**: React Native or similar
-- **Caching Improvements**: Redis or similar
-- **Multi-language Support**: i18n for the dashboard
+- **Monitoring**: Metrics for requests, memory and Xbox Live errors
+- **Access Control**: An optional login, because anyone on the network can read the API
+- **Multi-language Support**: For the web page
 
 ## 🏠 Home Assistant Specific
 
@@ -88,13 +78,13 @@ If contributing Home Assistant integrations:
 - Test with actual HA installation
 - Verify sensor availability during API failures
 - Ensure dashboard cards render correctly
-- Update `home-assistant-config.yaml` if needed
+- Update `XboxApi/HomeAssist/home-assistant-rest-config.yaml` and its README if needed
 
 ## 🐛 Bug Reports
 
 When reporting bugs, please include:
-- Xbox API version
-- Node.js version
+- The commit you are running (`git log -1 --oneline`)
+- .NET version
 - Operating system
 - Home Assistant version (if applicable)
 - Relevant log output
